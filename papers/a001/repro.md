@@ -57,7 +57,7 @@
 | D004 | 2026-12-09 | LLX | 目标文本 | `random_slice`：从上游 `long_script` 随机截取与 ASR(x) 等长的一段，并**显式记录**到 metrics.json | 与 `E2E_VGuard.py:438-445` 完全相同的分布，只是把隐含随机显式化 | 可追溯；不再"猜"本次用的目标文本 |
 | D005 | 2026-12-09 | LLX | 指标口径 | SNR 波形域；PESQ **wideband @16 kHz**；STOI @16 kHz；WER 词级（标点/大小写归一） | 论文只写"PESQ 范围 −0.5~4.5"（即 WB），采样率未写明 | 若论文实际用 NB，PESQ 会系统性偏低 |
 | D006 | 2026-12-09 | LLX | 长音频处理 | 默认**不切片**（`chunk=-1`）；UI/长音频可设 8–12 s 切片 | 8 GB 显存放不下 98 s 的反传图 | 切片破坏全局掩蔽阈值与 ASR 上下文，SNR/WER 会与整段不同 |
-| D007 | 2026-12-09 | LLX | 评测 Whisper | `small`（论文用 `medium`） | 显存与时间；small 在 LibriSpeech test-clean 上 3.4% vs medium 2.9%，差距可接受 | WER 绝对值会有系统性差异，报告中说明 |
+| D007 | 2026-12-09 | LLX | 评测 Whisper | `base`（论文用 `medium`） | 显存与下载稳定性；small(461 MB) 经代理多次截断，base(139 MB) 校验通过 | WER 绝对值会有系统性差异，报告中说明 |
 | D008 | 2026-12-09 | LLX | NeMo 目标 ASR | 不支持（Conformer/CitriNet 抛 ImportError） | `nemo_toolkit` 体积大、与 torch2.3 冲突；论文 Table 9 的这两个模型不复现 | 只影响 Table 9 |
 | D009 | 2026-12-09 | LLX | GSV 权重加载 | 自实现 `load_gsv_sovits`：`torch.load` → `SynthesizerTrn`（vendored 类）→ `load_state_dict(strict=False)` | 上游 `change_sovits_weights` 顶部级联 gradio/funasr/pyopenjtalk 等与 enc_q 无关的依赖 | 权重与网络类完全相同，只去掉 UI 与 `weight.json` 落盘 |
 | D010 | 2026-12-09 | LLX | StyleTTS2 构建 | 复制 `toolbox.build_models_styletts2`，加 `device` 参数 + 用空壳替换 espeak 文本前端 | 该函数硬编码 `cuda` 且强制构造 espeak 后端（Windows 无 espeak-ng） | 风格编码器权重与结构一致；文本前端不参与本方法 |
@@ -65,6 +65,10 @@
 | D012 | 2026-12-09 | LLX | 评测输入采样率 | 一律重采样到 **24 kHz** 再保护 | `protect.py` 的 `TARGET_SR=24000` 口径 | 16 k 源音频被上采样，8–12 kHz 频段无真实内容，掩蔽阈值极低，扰动集中在低频 |
 | D013 | 2026-12-09 | LLX | 信道矩阵指标 | `wer_vs_orig`、`wer_vs_target`、`keep_rate`、攻击后 SNR | 论文 Table 5 的 WER/SIM 依赖微调，本组改用 ASR 侧直接证据 | 属自定义口径，不能与论文表直接比 |
 | D014 | 2026-12-09 | LLX | 权重来源 | HF 公开仓库 + Google Drive（VITS）；sha256 记入 `weights/manifest.json` | 上游 `download_models.py` 的同一批仓库 | 若 HF 仓库改动，sha256 校验会失败并提示 |
+| D015 | 2026-12-09 | LLX | PESQ 实现 | **本机无法计算 PESQ**：官方 `pesq` 包是 C 扩展，需要 MSVC Build Tools，本机没有 → `pesq=null` | 试过 `pesq==0.0.4`（编译失败）、`torchmetrics` 的 PESQ（只是包装 `pesq`）、`torch-pesq`（是**可微近似**，量纲与 1.9~4.5 的 PESQ 不同，不能混用） | Table 1 的不可感知性列只能用 SNR + STOI 对齐；报告中显式声明 |
+| D016 | 2026-12-09 | LLX | speechbrain 加载 | Windows 下把 `pathlib.Path.symlink_to` 临时替换成 copy | speechbrain 1.0 的 `fetch()` 用 symlink 建 HF 缓存链接，非管理员报 WinError 1314 | 只影响缓存布置，不影响 ECAPA 权重与数值 |
+| D017 | 2026-12-09 | LLX | ffmpeg | 用 `imageio-ffmpeg` 自带二进制，复制成 `tools/bin/ffmpeg.exe` 并加进 PATH | 本机未装 ffmpeg；whisper 只认命令名 `ffmpeg` | MP3/AAC/Opus 攻击与 whisper 读取都依赖它 |
+| D018 | 2026-12-09 | LLX | Whisper 版本 | `base`（论文 `medium`） | 本机下载 `small`（461 MB）多次被代理截断；`base`（139 MB）一次校验通过 | WER 绝对值系统性偏高，只用于"转写是否被改坏"的定性对照 |
 
 ## 4. 与上游代码的差异清单（`tools/diff_upstream.py` 可复现）
 

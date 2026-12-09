@@ -96,6 +96,9 @@ class SpeakerEmbedder:
     _instance = None
 
     def __init__(self, device: str = "cpu", savedir: str | None = None):
+        import pathlib
+        import shutil
+
         import torch
         from speechbrain.inference.speaker import EncoderClassifier
 
@@ -104,9 +107,23 @@ class SpeakerEmbedder:
         kwargs = {"run_opts": {"device": device}}
         if savedir:
             kwargs["savedir"] = savedir
-        self.model = EncoderClassifier.from_hparams(
-            source="speechbrain/spkrec-ecapa-voxceleb", **kwargs
-        )
+
+        # speechbrain 1.0 的 fetch 用 symlink 把 HF 缓存链接到 savedir；Windows 非管理员会
+        # 抛 WinError 1314。这里只在本次调用期间把 symlink_to 换成 copy（D016）。
+        _orig_symlink = pathlib.Path.symlink_to
+        is_win = __import__("os").name == "nt"
+
+        def _copy_instead(self, target, target_is_directory=False):  # noqa: ANN001
+            shutil.copy(str(target), str(self))
+
+        if is_win:
+            pathlib.Path.symlink_to = _copy_instead
+        try:
+            self.model = EncoderClassifier.from_hparams(
+                source="speechbrain/spkrec-ecapa-voxceleb", **kwargs
+            )
+        finally:
+            pathlib.Path.symlink_to = _orig_symlink
 
     @classmethod
     def get(cls, device: str = "cpu", savedir: str | None = None) -> "SpeakerEmbedder":

@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+# 必须先占住 root logger：某些依赖（numba/styletts2）会 basicConfig(level=DEBUG) 刷屏
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
 from src.core.config import CONFIG  # noqa: E402
 from src.core.io import load_audio, save_audio  # noqa: E402

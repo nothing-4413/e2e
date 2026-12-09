@@ -18,6 +18,38 @@ os.makedirs(os.path.join(ROOT, "checkpoints", "hf"), exist_ok=True)
 os.environ.setdefault("HF_HOME", os.path.join(ROOT, "checkpoints", "hf"))
 os.environ.setdefault("HUGGINGFACE_HUB_CACHE", os.path.join(ROOT, "checkpoints", "hf", "hub"))
 os.environ.setdefault("TORCH_HOME", os.path.join(ROOT, "checkpoints", "torch"))
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+
+def ensure_ffmpeg() -> str | None:
+    """把 ffmpeg 放到 PATH 上（openai-whisper 只认命令名 `ffmpeg`）。
+
+    优先用系统 ffmpeg；否则用 imageio-ffmpeg 自带的二进制，复制成 tools/bin/ffmpeg.exe。
+    """
+    import shutil
+
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    bindir = os.path.join(ROOT, "tools", "bin")
+    target = os.path.join(bindir, "ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    try:
+        if not os.path.exists(target):
+            import imageio_ffmpeg
+
+            src = imageio_ffmpeg.get_ffmpeg_exe()
+            os.makedirs(bindir, exist_ok=True)
+            shutil.copy2(src, target)
+            os.chmod(target, 0o755)
+        if bindir not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
+        os.environ.setdefault("FFMPEG_BIN", target)
+        return target
+    except Exception:  # noqa: BLE001
+        return None
+
+
+FFMPEG = ensure_ffmpeg()
 os.environ.setdefault("HF_ENDPOINT", os.environ.get("HF_ENDPOINT", "https://huggingface.co"))
 
 
@@ -59,7 +91,7 @@ class Config:
     pesq_mode: str = "wb"         # D005
     metric_sr: int = 16000        # D005
     chunk_seconds: float = 0.0    # D006：0=不切片；>0 时按窗口切片保护
-    whisper_model: str = "small"  # D007 评测用 Whisper（论文 medium）
+    whisper_model: str = "base"   # D007 评测用 Whisper（论文 medium）
     asr_name: str = "wav2vec2-base"  # 目标 ASR（论文默认）
     timbre_mode: str = "untargeted"
 

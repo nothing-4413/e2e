@@ -30,6 +30,50 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _ensure_whisper_weights(model_name: str, download_root: str, retries: int = 4) -> str:
+    """稳妥下载 whisper 权重：带 sha256 校验 + 重试。
+
+    openai-whisper 自带的 `_download` 在代理环境下常出现"下载完但 sha256 不匹配"
+    （连接被截断），这里自己下、自己验、原子改名。
+    """
+    import shutil
+    import time as _time
+    import urllib.request
+
+    import whisper
+
+    url = whisper._MODELS[model_name]
+    # whisper 的 URL 形如 .../models/<sha256>/<name>.pt：目录名才是校验和
+    expected = url.split("/")[-2]
+    dest = os.path.join(download_root, os.path.basename(url))
+    os.makedirs(download_root, exist_ok=True)
+    if os.path.exists(dest) and _sha256(dest) == expected:
+        return dest
+
+    proxies = [None, "http://127.0.0.1:7890"]
+    for attempt in range(retries):
+        for proxy in proxies:
+            try:
+                opener = (
+                    urllib.request.build_opener(
+                        urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+                    )
+                    if proxy else urllib.request.build_opener()
+                )
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                tmp = dest + ".part"
+                with opener.open(req, timeout=120) as r, open(tmp, "wb") as f:
+                    shutil.copyfileobj(r, f, length=1 << 20)
+                if _sha256(tmp) == expected:
+                    os.replace(tmp, dest)
+                    return dest
+                os.remove(tmp)
+            except Exception as e:  # noqa: BLE001
+                print(f"[whisper] attempt {attempt + 1} proxy={proxy} failed: {e}")
+        _time.sleep(2)
+    raise RuntimeError(f"whisper 权重下载失败（{model_name}），请手动放到 {download_root}")
+
+
 class A001Adapter:
     slug = "a001"
     title = "E2E-VGuard（对抗扰动：音色 + 发音双重保护）"
@@ -187,10 +231,10 @@ class A001Adapter:
 
                 model = getattr(self, "_whisper", None)
                 if model is None:
+                    root = os.path.join(self.cfg.checkpoints, "whisper")
+                    _ensure_whisper_weights(self.cfg.whisper_model, root)
                     model = whisper.load_model(
-                        self.cfg.whisper_model,
-                        device=self.device,
-                        download_root=os.path.join(self.cfg.checkpoints, "whisper"),
+                        self.cfg.whisper_model, device=self.device, download_root=root
                     )
                     self._whisper = model
                 return model.transcribe(p)["text"]

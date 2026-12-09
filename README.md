@@ -1,12 +1,26 @@
 # E2E-VGuard 复现（a001）· 语音反克隆主动防御
 
-> 课程：语音识别与合成 · 大作业（开源三篇中的 a001）
+> 课程：语音识别与合成 · 大作业（开源三篇：**a001 / a009 / a090**）
 > 论文：**E2E-VGuard: Adversarial Prevention for Production LLM-based End-to-End Speech Synthesis**（NeurIPS 2025，[arXiv:2511.07099](https://arxiv.org/abs/2511.07099)）
-> 官方仓库：[wxzyd123/E2E-VGuard](https://github.com/wxzyd123/E2E-VGuard)（`third_party/` 子模块，pin 到 `f303c1d`）
+> 官方仓库：[wxzyd123/E2E-VGuard](https://github.com/wxzyd123/E2E-VGuard)（`third_party/` 下拉取，pin 到 `f303c1d`）
 > 本仓库：`https://github.com/nothing-4413/e2e`
 
 一句话：给一段语音加上**人耳几乎听不出**的对抗扰动，使得攻击者拿它去做"ASR 转写 + TTS 克隆"时，
 **音色被破坏（SIM↓）**、**发音被破坏（WER↑）**。本仓库只做**推理 + 评测 + 前端**，不做训练（课程要求）。
+
+## 0. 三篇的落地状态
+
+仓库按"一份框架 + 三个插件"组织，**本篇（a001）已完成推理链路与评测**，另两篇按同一适配器接口预留：
+
+| slug | 论文 | 类型 | 能力集 | 状态 |
+| --- | --- | --- | --- | --- |
+| **a001** | E2E-VGuard（NeurIPS 2025） | 对抗扰动（音色+发音） | `protect` | ✅ 推理/评测/前端/加分项已跑通 |
+| a009 | Enkidu（ACM MM 2025） | 通用频域扰动 | `protect` | ⬜ 待接入（`src/plugins/a009/`） |
+| a090 | Voice Anonymization for Code-Switching（Interspeech 2025） | 重合成匿名化 | `protect` | ⬜ 待接入（`src/plugins/a090/`） |
+
+新增一篇只需实现 `src/plugins/<slug>/adapter.py` 的 `protect()/fingerprint()/describe()`，
+前端下拉框自动出现；`/api/*` 与 `results/runs/` 口径共用，不需要改后端。
+
 
 ---
 
@@ -92,8 +106,9 @@ make setup && make demo && make serve
 
 | 论文表 | 能否复现 | 说明 |
 | --- | --- | --- |
-| Table 1 的 SNR / PESQ（18.523 / 1.949 UT，20.470 / 2.324 T） | ✅ | 不需要下游 TTS |
-| Table 4 消融的 SNR / PESQ | ✅ | 同上 |
+| Table 1 的 **SNR**（18.523 UT / 20.470 T） | ✅ | 不需要下游 TTS；本机 5.8 s 样例跑出 19.192 dB，与作者提供的受保护样例 19.221 dB 差 0.03 dB |
+| Table 1 的 **PESQ**（1.949 / 2.324） | ❌ | 官方 `pesq` 是 C 扩展，本机无 MSVC Build Tools；改用 STOI 作为可感知性佐证（D015） |
+| Table 4 消融的 SNR | ✅ | 同上 |
 | Table 1 的 WER / SIM 六列 | ❌ | 需微调 6 个 TTS（课程明确"无需训练"） |
 | Table 2 零样本 7 模型 | ⚠️ 部分 | 本地只跑得动零样本单列 |
 | Table 5 增广鲁棒性 | ⚠️ 部分 | 只做 ASR 侧的"保护存活率" |
@@ -131,11 +146,13 @@ make setup && make demo && make serve
 ## 7. 已知限制
 
 1. **不做训练**：论文 Table 1 的 WER/SIM 需要微调 6 个 TTS，本仓库不覆盖（课程允许）。
-2. **8 GB 显存**：单条 >12 s 的音频需要切片（`chunk=8~12`），切片会削弱保护效果。
-3. **目标 ASR 只支持 wav2vec2 系列**：NeMo（Conformer/CitriNet）未装。
-4. **主观 MOS 未做**：论文 Table 10/11 无法复现。
-5. **VITS 权重需代理**：Google Drive 直链，国内网络需自备代理。
-6. **Windows 环境**：与论文 Ubuntu 环境的数值差异在 1e-6 量级，但 CUDA kernel 不同可能放大到 1e-4。
+2. **PESQ 算不了**：本机没有 MSVC，官方 `pesq` C 扩展编译不过；用 SNR + STOI 代替（`papers/a001/repro.md` D015）。
+3. **8 GB 显存**：单条 >12 s 的音频需要切片（`chunk=8~12`），切片会削弱保护效果；500 步保护 5.8 s 音频约 7.7 min（RTF≈79）。
+4. **目标 ASR 只支持 wav2vec2 系列**：NeMo（Conformer/CitriNet）未装。
+5. **主观 MOS 未做**：论文 Table 10/11 无法复现。
+6. **VITS 权重需代理**：Google Drive 直链，国内网络需自备代理。
+7. **Windows 环境**：与论文 Ubuntu 环境的数值差异在 1e-6 量级，但 CUDA kernel 不同可能放大到 1e-4。
+8. **华为云未实测**：`docs/deploy.md` 只有可执行步骤，没有公网 URL 与截图。
 
 ## 8. 引用与声明
 

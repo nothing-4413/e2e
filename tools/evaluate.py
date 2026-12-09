@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import time
@@ -21,9 +22,17 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+
 from src.core import attacks as atk  # noqa: E402
 from src.core.config import CONFIG  # noqa: E402
-from src.core.io import load_audio, manifest_sha256, read_manifest, save_audio  # noqa: E402
+from src.core.io import (  # noqa: E402
+    load_audio,
+    manifest_sha256,
+    read_manifest,
+    resample,
+    save_audio,
+)
 from src.core.metrics import (  # noqa: E402
     SpeakerEmbedder,
     mean,
@@ -46,26 +55,38 @@ def _load_manifest(name_or_path: str) -> tuple[list[dict], str]:
 
 def _prepare(path: str):
     """统一到 24 kHz 单声道（protect.py 的口径：TARGET_SR=24000）。"""
-    a = load_audio(os.path.join(ROOT, path) if not os.path.isabs(path) else path, sr=CONFIG.out_sr)
-    return a
+    return load_audio(os.path.join(ROOT, path) if not os.path.isabs(path) else path, sr=CONFIG.out_sr)
 
 
-def _signal_metrics(clean, other, sr: int) -> dict:
+def _signal_metrics(clean, other) -> dict:
+    """SNR 在原生采样率；PESQ/STOI 统一 16 kHz（PESQ 只支持 8/16 k，见 D005）。"""
+    c16, o16 = resample(clean, CONFIG.metric_sr), resample(other, CONFIG.metric_sr)
     return {
         "snr_db": snr_db(clean.wav, other.wav),
-        "pesq": pesq_score(clean.wav, other.wav, sr=sr, mode=CONFIG.pesq_mode),
-        "stoi": stoi_score(clean.wav, other.wav, sr=sr),
+        "pesq": pesq_score(c16.wav, o16.wav, sr=CONFIG.metric_sr, mode=CONFIG.pesq_mode),
+        "stoi": stoi_score(c16.wav, o16.wav, sr=CONFIG.metric_sr),
     }
+
+
+def _clean(v):
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return v
+    return None if np.isnan(f) else round(f, 4)
 
 
 def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
     emb = SpeakerEmbedder.get(device=adapter.device, savedir=os.path.join(ROOT, "checkpoints", "ecapa"))
     samples = []
+    os.makedirs(os.path.join(run.dir, "audio"), exist_ok=True)
     for i, row in enumerate(rows):
         t0 = time.time()
         audio = _prepare(row["path"])
         adv, meta = adapter.protect_long(audio, tag=f"{row['sha256'][:8]}_{i}")
-        sig = _signal_metrics(audio, adv, audio.sr)
+        sig = _signal_metrics(audio, adv)
 
         asr_before = adapter.transcribe(audio, engine="target")
         asr_after = adapter.transcribe(adv, engine="target")
@@ -73,11 +94,12 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
         wh_after = adapter.transcribe(adv, engine="whisper")
 
         target = meta.get("target_text") or ""
+        c16, a16 = resample(audio, CONFIG.metric_sr), resample(adv, CONFIG.metric_sr)
         rec = {
             "id": i,
             "path": row["path"],
             "dur": round(audio.duration, 3),
-            **{k: (None if v is None or np.isnan(v) else round(float(v), 4)) for k, v in sig.items()},
+            **{k: _clean(v) for k, v in sig.items()},
             "target_text": target,
             "asr_before": asr_before.strip(),
             "asr_after": asr_after.strip(),
@@ -87,21 +109,19 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
             "whisper_before": wh_before.strip(),
             "whisper_after": wh_after.strip(),
             "whisper_wer": round(wer(wh_before, wh_after), 4),
-            "sim_orig_vs_protected": round(emb.similarity(audio.wav, adv.wav, sr=audio.sr), 4),
+            "sim_orig_vs_protected": round(emb.similarity(c16.wav, a16.wav, sr=CONFIG.metric_sr), 4),
             "elapsed_s": round(time.time() - t0, 1),
             "protect_elapsed_s": round(meta.get("elapsed_s", 0.0), 1),
         }
         samples.append(rec)
-        print(f"[{i+1}/{len(rows)}] {row['path']} "
-              f"SNR={rec['snr_db']} PESQ={rec['pesq']} STOI={rec['stoi']} "
-              f"WER(asr)={rec['asr_wer']} t={rec['elapsed_s']}s")
-        os.makedirs(os.path.join(run.dir, "audio"), exist_ok=True)
+        print(f"[{i + 1}/{len(rows)}] {row['path']} SNR={rec['snr_db']} PESQ={rec['pesq']} "
+              f"STOI={rec['stoi']} WER(asr)={rec['asr_wer']} t={rec['elapsed_s']}s")
         save_audio(os.path.join(run.dir, "audio", f"{i:02d}_protected.wav"), adv)
 
     run.metrics["metrics"] = {
-        "snr_db": round(mean([s["snr_db"] for s in samples]), 3),
-        "pesq": round(mean([s["pesq"] for s in samples]), 4),
-        "stoi": round(mean([s["stoi"] for s in samples]), 4),
+        "snr_db": _clean(mean([s["snr_db"] for s in samples])),
+        "pesq": _clean(mean([s["pesq"] for s in samples])),
+        "stoi": _clean(mean([s["stoi"] for s in samples])),
         "asr_wer": round(mean([s["asr_wer"] for s in samples]), 4),
         "asr_wer_pct": round(mean([s["asr_wer_pct"] for s in samples]), 3),
         "whisper_wer": round(mean([s["whisper_wer"] for s in samples]), 4),
@@ -114,29 +134,27 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
 
 
 def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
-    """Table 4 的不可感知性列：{完整, w/o Lfea, w/o Lasr, w/o Lpsy&L2}。
-
-    实现见 src/plugins/a001/ablation.py（文本替换 6 行权重，其余逐字节一致）。
-    """
-    from src.plugins.a001.ablation import build_class
+    """Table 4 的不可感知性列：{完整, w/o Lfea, w/o Lasr, w/o Lpsy&L2}。"""
+    from src.plugins.a001.ablation import build_class, save_diff
 
     variants = args.variants.split(",") if args.variants else ["full", "no_fea", "no_asr", "no_psy_l2"]
     out = {}
     for variant in variants:
+        save_diff(run.dir, CONFIG.upstream, variant)
         cls = build_class(CONFIG.upstream, adapter.device, variant)
-        defender = (cls(asr_name=CONFIG.asr_name, epsilon=CONFIG.epsilon(),
-                        max_items=CONFIG.epochs, device=adapter.device))
-        adapter._defender = defender
+        adapter._defender = cls(asr_name=CONFIG.asr_name, epsilon=CONFIG.epsilon(),
+                                max_items=CONFIG.epochs, device=adapter.device)
         sigs, texts = [], []
         for i, row in enumerate(rows):
             audio = _prepare(row["path"])
-            adv, meta = adapter.protect(audio, tag=f"abl_{variant}_{i}")
-            sigs.append(_signal_metrics(audio, adv, audio.sr))
-            texts.append((adapter.transcribe(audio, engine="target"), adapter.transcribe(adv, engine="target")))
+            adv, _meta = adapter.protect(audio, tag=f"abl_{variant}_{i}")
+            sigs.append(_signal_metrics(audio, adv))
+            texts.append((adapter.transcribe(audio, engine="target"),
+                          adapter.transcribe(adv, engine="target")))
         out[variant] = {
-            "snr_db": round(mean([s["snr_db"] for s in sigs]), 3),
-            "pesq": round(mean([s["pesq"] for s in sigs]), 4),
-            "stoi": round(mean([s["stoi"] for s in sigs]), 4),
+            "snr_db": _clean(mean([s["snr_db"] for s in sigs])),
+            "pesq": _clean(mean([s["pesq"] for s in sigs])),
+            "stoi": _clean(mean([s["stoi"] for s in sigs])),
             "asr_wer": round(mean([wer(a, b) for a, b in texts]), 4),
         }
         print(f"[ablation] {variant}: {out[variant]}")
@@ -147,8 +165,8 @@ def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None
 def exp_matrix(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
     """信道矩阵：攻击后"保护是否还活着"。
 
-    指标口径（本组定义，见 repro.md D013）：
-      wer_vs_orig   = WER(ASR(原音) , ASR(攻击后的受保护音频))  越大 = 保护越有效
+    本组自定义口径（repro.md D013）：
+      wer_vs_orig   = WER(ASR(原音), ASR(攻击后的受保护音频))  越大 = 保护越有效
       wer_vs_target = WER(目标文本, ASR(攻击后的受保护音频))   越小 = 目标文本越"成立"
       keep_rate     = wer_vs_orig > 0.5 的样本占比
     """
@@ -156,20 +174,25 @@ def exp_matrix(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
         "none", "mp3_128", "mp3_64", "aac_128", "opus_16", "resample_16k",
         "resample_8k", "noise_20db", "lpf_6k4", "speed_1.05", "crop_3s",
     ]
-    conditions = []
-    for kind in kinds:
-        vals, keeps = [], []
-        for i, row in enumerate(rows):
-            audio = _prepare(row["path"])
-            adv, meta = adapter.protect_long(audio, tag=f"mx_{kind}_{i}")
+    per_kind = {k: [] for k in kinds}
+    for i, row in enumerate(rows):
+        audio = _prepare(row["path"])
+        adv, meta = adapter.protect_long(audio, tag=f"mx_{i}")
+        ref = adapter.transcribe(audio, engine="target")
+        target = meta.get("target_text") or ""
+        for kind in kinds:
             attacked = atk.apply_attack(adv, kind)
-            ref = adapter.transcribe(audio, engine="target")
             got = adapter.transcribe(attacked, engine="target")
-            w_orig = wer(ref, got)
-            w_tgt = wer(meta.get("target_text") or "", got)
-            vals.append({"wer_vs_orig": w_orig, "wer_vs_target": w_tgt,
-                         "snr_db": snr_db(audio.wav, attacked.wav)})
-            keeps.append(1.0 if w_orig > 0.5 else 0.0)
+            per_kind[kind].append({
+                "wer_vs_orig": wer(ref, got),
+                "wer_vs_target": wer(target, got),
+                "snr_db": snr_db(audio.wav, attacked.wav),
+            })
+        print(f"[matrix] sample {i + 1}/{len(rows)} protected, {len(kinds)} attacks applied")
+
+    conditions = []
+    for kind, vals in per_kind.items():
+        keeps = [1.0 if v["wer_vs_orig"] > 0.5 else 0.0 for v in vals]
         cond = {
             "attack": kind,
             "n": len(vals),
@@ -179,8 +202,7 @@ def exp_matrix(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
             "snr_db": round(mean([v["snr_db"] for v in vals]), 3),
         }
         conditions.append(cond)
-        print(f"[matrix] {kind:>14s} wer_vs_orig={cond['wer_vs_orig']:.3f} "
-              f"keep={cond['keep_rate']:.2f}")
+        print(f"[matrix] {kind:>14s} wer_vs_orig={cond['wer_vs_orig']:.3f} keep={cond['keep_rate']:.2f}")
     run.metrics["conditions"] = conditions
 
 
@@ -213,8 +235,7 @@ def main() -> int:
 
     run = Run(ROOT, "a001", args.exp, args.tag)
     with tee_stdout(run):
-        env = env_fingerprint(ROOT)
-        run.dump("env.json", env)
+        run.dump("env.json", env_fingerprint(ROOT))
         run.dump("config.json", CONFIG.to_json())
         with open(os.path.join(run.dir, "cmd.txt"), "w", encoding="utf-8") as f:
             f.write(" ".join(sys.argv) + "\n")
