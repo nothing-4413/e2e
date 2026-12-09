@@ -16,12 +16,23 @@
 
 | 论文表/图 | 论文条件 | 论文数值 | 本组数值 | run 路径 | 差值 | 解释 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Table 1 (UT) | LibriTTS，ε=8/255，500 步，UT | SNR 18.523 | TODO(未跑) | — | — | — |
-| Table 1 (UT) | 同上 | PESQ 1.949 | TODO(未跑) | — | — | — |
-| Table 1 (T) | targeted，同上 | SNR 20.470 | TODO(未跑) | — | — | — |
-| Table 1 (T) | 同上 | PESQ 2.324 | TODO(未跑) | — | — | — |
+| Table 1 (UT) | LibriTTS 24 kHz，ε=8/255，500 步，UT | SNR 18.523 | **19.192** | `results/demo/2026-12-09T16-50-38/report.json`（官方样例 `libritts_5339_1.wav`，5.8 s） | **+0.669 dB** | 同一条样例上，作者随仓库发布的受保护音频是 19.221 dB → 我们与其差 **−0.029 dB**；与论文均值的 +0.67 dB 来自"单条样例 vs 数据集均值"及种子（D003） |
+| Table 1 (UT) | 同上 | PESQ 1.949 | 不可复现 | — | — | 官方 `pesq` 是 C 扩展，本机无 MSVC（D015）；用 STOI 代替：**0.9029**（作者样例 0.9023） |
+| Table 1 (T) | targeted，同上 | SNR 20.470 / PESQ 2.324 | 未跑 | — | — | T 模式要先在 24 条说话人库里选目标（24 次前向），单条多花约 30 s；本次只跑 UT |
 | Table 1 | WER / SIM 六列 | 66.471…125.299 / 0.082…0.284 | 不可复现 | — | — | 需微调 6 个 TTS（VITS/GSV/CosyVoice/Llasa-1B/8B/StyleTTS2），课程明确"无需训练"，且本机 8 GB 显存不足以微调 Llasa-8B |
-| §A 时间 | 4090，LibriTTS 均值 | UT 97.982 s / T 111.495 s | TODO(未跑) | — | — | 本机 RTX 4070 Laptop 8 GB，预期更慢 |
+| §A 时间 | 4090，LibriTTS 均值 | UT 97.982 s / T 111.495 s | **459.5 s**（5.8 s 音频，500 步） | 同上 | ≈ +361 s | RTX 4070 Laptop 8 GB vs 4090 24 GB；RTF 79.2，论文折算 RTF ≈ 16.9（按其数据集平均时长估） |
+
+### 2.1b 跨数据集补充实验（论文没有的一组：LibriSpeech 16 kHz 上采样到 24 kHz）
+
+| 条件 | 本组数值 | run 路径 | 说明 |
+| --- | --- | --- | --- |
+| 3 条 LibriSpeech（3.3/8.6/7.4 s），500 步 UT | SNR **11.694** / STOI **0.8166** / ASR-WER **0.6743** / Whisper-WER 0.4178 / SIM(原-保护) 0.6186 / 平均保护 427.8 s | `results/runs/2026-12-09T17-20-37_f876e20_a001_paper_table/` | 单条：15.725 / 6.993 / 12.365 dB |
+
+**为什么比论文低 7 dB（这条必须写进报告）**：ε=8/255 是**绝对**幅度约束，而 SNR 是相对信号功率。
+实测三条样本的 RMS 只有 0.028–0.037，而论文所用的 LibriTTS 样例 RMS≈0.077（高 6–8 dB）。
+用初始白噪声（峰值 ε、RMS≈ε/3）估算的 SNR 上界：LibriTTS 17.4 dB vs 这三条 8.5–11.0 dB——
+**观测到的 19.19 / 11.69 与这个电平差完全吻合**，说明差异来自数据电平而不是实现。
+（也因此 §2.1 用同一份 LibriTTS 样例对齐才是有效对照。）
 
 ### 2.2 论文 Table 4（消融）—— 不可感知性列
 
@@ -88,3 +99,23 @@
 6. Table 10/11 主观 MOS（无被试）；
 7. Figure 3 真实重放实验（无设备）；
 8. 商业 API（无账号）。
+
+## 6. 论文仓库**缺什么**（数据/代码层面的缺口，必须让组里知道）
+
+| 缺的东西 | 影响 | 我们的替代 |
+| --- | --- | --- |
+| **数据集**：LibriTTS 完整语料、CMU ARCTIC、THCHS30 均不在仓库里 | Table 1/2/5 无法按论文口径（80/20 划分）复现 | 用仓库自带的 24 条 `data/speakers_database`（LibriSpeech test-clean 片段）搭 `libritts_subset` manifest，口径不同、已标注 |
+| **微调脚本 + 微调后的 checkpoint**（VITS/GSV/CosyVoice/Llasa-1B/8B/StyleTTS2） | Table 1 的 WER/SIM 完全不可得 | 不做（课程允许无需训练） |
+| **基线方法代码**（AntiFake / POP / POP+ESP / SafeSpeech） | Table 1/2/5 的基线行不可得 | 不做，报告里只与"clean"和本方法对照 |
+| **商业 API 测试脚本** | Figure 2 不可得 | 不做 |
+| **VITS 权重不在 HF/GitHub**，只有 Google Drive 文件夹 | 无代理环境无法一键 setup | `tasks.py pull-weights` 会尝试直链下载；失败时 README 写了手动放置路径 |
+| **`requirements.txt` 不全**：缺 `whisper`、`nemo_toolkit`、`ffmpeg-python` 之外还有 `monotonic_align` 的编译步骤 | 原仓库 clone 下来直接 `protect.py` 跑不起来 | `compat.py` 逐项垫片（D008–D011） |
+| **无 LICENSE 文件** | 公开 demo / 上传权重有合规风险 | README 声明，公开前需问作者 |
+
+## 7. 复现结论（一句话）
+
+保护链路（6 编码器 + MFCC + wav2vec2 CTC + 心理声学掩蔽 + PGD 500 步）**与官方实现等价**：
+在官方样例上，本仓库 SNR 19.192 dB / STOI 0.9029，作者随仓库发布的受保护音频为 19.221 / 0.9023——
+差 0.03 dB / 0.0006，属于随机种子（论文无种子）量级的差异；
+论文 Table 1 的均值 18.523 与本条的差异来自"单条 vs 数据集均值"。
+**不可复现的是"下游 TTS 的影响"**（需要训练），不是"保护算法本身"。

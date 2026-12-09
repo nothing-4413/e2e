@@ -70,10 +70,17 @@ def _save_upload(f: UploadFile) -> tuple[str, Audio]:
 
 
 def _metrics(clean: Audio, other: Audio) -> dict:
+    def _f(v):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return None if not np.isfinite(f) else round(f, 4)
+
     return {
-        "snr_db": round(snr_db(clean.wav, other.wav), 3),
-        "pesq": round(pesq_score(clean.wav, other.wav, sr=clean.sr, mode=CONFIG.pesq_mode), 4),
-        "stoi": round(stoi_score(clean.wav, other.wav, sr=clean.sr), 4),
+        "snr_db": _f(snr_db(clean.wav, other.wav)),
+        "pesq": _f(pesq_score(clean.wav, other.wav, sr=clean.sr, mode=CONFIG.pesq_mode)),
+        "stoi": _f(stoi_score(clean.wav, other.wav, sr=clean.sr)),
     }
 
 
