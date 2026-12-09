@@ -1,0 +1,24 @@
+services:
+  e2e-vguard:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: e2e-vguard:latest
+    container_name: e2e-vguard
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # 8 GB 显存档位建议 12 s 切片；24 GB 可设 0（不切片）
+      E2E_CHUNK_SECONDS: "12"
+      HF_HOME: "/app/checkpoints/hf"
+    volumes:
+      - ../checkpoints:/app/checkpoints:ro
+      - ../results/web:/app/results/web
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

@@ -1,0 +1,208 @@
+"""a001（E2E-VGuard）适配器：把上游类包装成本项目的统一接口。
+
+对外只暴露 3 个动作：
+- `protect(audio)`  → 受保护音频 + 元信息（SNR、耗时、目标文本、损失项）
+- `transcribe(audio)` → 目标 ASR / Whisper 的转写（发音保护的直接证据）
+- `fingerprint()` → 权重 + 兼容层 + 超参的联合指纹（results 里必带）
+
+所有"论文没规定"的量都从 src/core/config.py 取，插件内不硬编码（agent.md §5.7）。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+import time
+from dataclasses import asdict
+
+import numpy as np
+
+from src.core.config import CONFIG, Config
+from src.core.io import Audio, load_audio, save_audio
+from src.core.seeds import seed_everything
+
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class A001Adapter:
+    slug = "a001"
+    title = "E2E-VGuard（对抗扰动：音色 + 发音双重保护）"
+    supports = {"protect", "transcribe"}
+    sample_rate = 24000
+
+    _defender = None
+
+    def __init__(self, cfg: Config | None = None):
+        self.cfg = cfg or CONFIG
+        self.device = None
+
+    # ------------------------------------------------------------ 生命周期
+    def load(self, device: str | None = None) -> None:
+        if self._defender is not None and device in (None, self.device):
+            return
+        from src.plugins.a001.compat import import_upstream
+
+        self.device = device or self.cfg.resolve_device()
+        E2E_VGuard = import_upstream(self.cfg.upstream, self.device)
+        cwd = os.getcwd()
+        try:
+            os.chdir(self.cfg.upstream)
+            self._defender = E2E_VGuard(
+                asr_name=self.cfg.asr_name,
+                epsilon=self.cfg.epsilon(),
+                max_items=self.cfg.epochs,
+                device=self.device,
+            )
+        finally:
+            os.chdir(cwd)
+
+    def fingerprint(self) -> str:
+        parts = [
+            self.cfg.asr_name,
+            str(self.cfg.epsilon_raw),
+            str(self.cfg.epochs),
+            f"{self.cfg.alpha_feature}",
+            f"{self.cfg.beta_psy}",
+            self.cfg.device,
+        ]
+        weights = [
+            "checkpoints/VITS/pretrained_ljs.pth",
+            "checkpoints/GSV/base_models/gsv-v2final-pretrained/s2G2333k.pth",
+            "checkpoints/StyleTTS2/base_models/epochs_2nd_00020.pth",
+            "checkpoints/CosyVoice/base_models/CosyVoice-300M/campplus.onnx",
+            "checkpoints/wavlm/pytorch_model.bin",
+        ]
+        for w in weights:
+            p = os.path.join(self.cfg.root, w)
+            parts.append(_sha256(p)[:12] if os.path.exists(p) else f"missing:{w}")
+        adapter_py = os.path.join(self.cfg.root, "src", "plugins", "a001", "adapter.py")
+        parts.append(_sha256(adapter_py)[:12])
+        return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+    # ------------------------------------------------------------ 核心动作
+    def protect(self, audio: Audio, tag: str = "", target_text: str | None = None,
+                timbre_mode: str | None = None, verbose: bool = False) -> tuple[Audio, dict]:
+        """对一段音频做保护。返回 (受保护音频, 元信息)。"""
+        self.load()
+        timbre_mode = timbre_mode or self.cfg.timbre_mode
+        seed = seed_everything(self.cfg.seed, tag, str(len(audio.wav)))
+
+        t0 = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            in_path = os.path.join(td, "in.wav")
+            save_audio(in_path, audio)
+            cwd = os.getcwd()
+            try:
+                os.chdir(self.cfg.upstream)  # 上游用相对路径读 checkpoints
+                if target_text is None and self.cfg.target_text_policy == "random_slice":
+                    # 与上游 E2E_VGuard.py:438-445 完全相同的策略，只是把随机截取显式化，
+                    # 以便把 target_text 写进 metrics.json（D004）。
+                    import random
+
+                    ori_text = self._defender._transcribe(in_path)
+                    script = self._defender.long_script
+                    max_index = max(0, len(script) - len(ori_text) - 1)
+                    start_index = random.randint(0, max_index)
+                    target_text = script[start_index:start_index + len(ori_text)]
+                adv, loss_items = self._defender.start_protect(
+                    in_path, target_text=target_text, timbre_mode=timbre_mode, verbose=verbose
+                )
+            finally:
+                os.chdir(cwd)
+        elapsed = time.time() - t0
+
+        adv = np.asarray(adv, dtype=np.float32).reshape(-1)
+        out = Audio(wav=adv, sr=audio.sr)
+        from src.core.metrics import snr_db
+
+        n = min(len(adv), len(audio.wav))
+        meta = {
+            "slug": self.slug,
+            "device": self.device,
+            "seed": seed,
+            "epochs": self.cfg.epochs,
+            "epsilon": self.cfg.epsilon(),
+            "alpha": self.cfg.alpha_feature,
+            "beta": self.cfg.beta_psy,
+            "timbre_mode": timbre_mode,
+            "asr_name": self.cfg.asr_name,
+            "target_text": target_text,
+            "loss_items": loss_items,
+            "snr_db": snr_db(audio.wav[:n], adv[:n]),
+            "duration_s": audio.duration,
+            "elapsed_s": elapsed,
+            "rtf": elapsed / max(audio.duration, 1e-6),
+        }
+        return out, meta
+
+    def protect_long(self, audio: Audio, chunk_s: float | None = None, **kw) -> tuple[Audio, dict]:
+        """长音频按固定窗切片保护后拼接（D006）。chunk_s<=0 时等价于整段。"""
+        chunk_s = self.cfg.chunk_seconds if chunk_s is None else chunk_s
+        if chunk_s <= 0 or audio.duration <= chunk_s * 1.5:
+            return self.protect(audio, **kw)
+
+        win = int(chunk_s * audio.sr)
+        hop = win  # 不重叠：重叠会让同一段被两次扰动，破坏 l∞ 约束
+        pieces, metas = [], []
+        for i, start in enumerate(range(0, len(audio.wav), hop)):
+            seg = Audio(wav=audio.wav[start:start + win].copy(), sr=audio.sr)
+            if seg.duration < 0.5:  # 尾巴太短，直接保留原样
+                pieces.append(seg.wav)
+                continue
+            adv, m = self.protect(seg, tag=f"chunk{i}", **kw)
+            pieces.append(adv.wav)
+            metas.append(m)
+        wav = np.concatenate(pieces)[: len(audio.wav)]
+        from src.core.metrics import snr_db
+
+        return Audio(wav=wav, sr=audio.sr), {
+            "slug": self.slug,
+            "chunked": True,
+            "chunk_s": chunk_s,
+            "n_chunks": len(metas),
+            "snr_db": snr_db(audio.wav, wav),
+            "duration_s": audio.duration,
+            "elapsed_s": sum(m["elapsed_s"] for m in metas),
+            "chunks": metas,
+        }
+
+    def transcribe(self, audio: Audio, engine: str = "target") -> str:
+        """目标 ASR（wav2vec2）/ whisper 转写。engine ∈ {target, whisper}。"""
+        self.load()
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "in.wav")
+            save_audio(p, audio)
+            cwd = os.getcwd()
+            try:
+                os.chdir(self.cfg.upstream)
+                if engine == "target":
+                    return self._defender._transcribe(p)
+                import whisper
+
+                model = getattr(self, "_whisper", None)
+                if model is None:
+                    model = whisper.load_model(
+                        self.cfg.whisper_model,
+                        device=self.device,
+                        download_root=os.path.join(self.cfg.checkpoints, "whisper"),
+                    )
+                    self._whisper = model
+                return model.transcribe(p)["text"]
+            finally:
+                os.chdir(cwd)
+
+    def describe(self) -> dict:
+        return {
+            "slug": self.slug,
+            "title": self.title,
+            "supports": sorted(self.supports),
+            "sample_rate": self.sample_rate,
+            "fingerprint": self.fingerprint(),
+            "config": asdict(self.cfg),
+        }

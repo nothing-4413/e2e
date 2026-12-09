@@ -1,0 +1,91 @@
+"""全局配置：所有"论文没规定、我们必须拍"的量只在这里定义一次（agent.md §5.7）。
+
+修改任何值都必须新增 papers/a001/repro.md 的 §决策记录条目，并在 metrics.json 中
+用 config_hash 指回。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field, asdict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+THIRD_PARTY = os.path.join(ROOT, "third_party", "E2E-VGuard")
+
+# 所有模型缓存都放进仓库内（沙箱/服务器上 ~/.cache 往往不可写，也必须能随仓库一起搬走）
+os.makedirs(os.path.join(ROOT, "checkpoints", "hf"), exist_ok=True)
+os.environ.setdefault("HF_HOME", os.path.join(ROOT, "checkpoints", "hf"))
+os.environ.setdefault("HUGGINGFACE_HUB_CACHE", os.path.join(ROOT, "checkpoints", "hf", "hub"))
+os.environ.setdefault("TORCH_HOME", os.path.join(ROOT, "checkpoints", "torch"))
+os.environ.setdefault("HF_ENDPOINT", os.environ.get("HF_ENDPOINT", "https://huggingface.co"))
+
+
+
+def _env_path(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+@dataclass
+class Config:
+    # ---- 路径 ----
+    root: str = ROOT
+    upstream: str = THIRD_PARTY
+    checkpoints: str = field(default_factory=lambda: os.path.join(ROOT, "checkpoints"))
+    data: str = field(default_factory=lambda: os.path.join(ROOT, "data"))
+    results: str = field(default_factory=lambda: os.path.join(ROOT, "results"))
+
+    # ---- 论文 §4.1 明确给出的超参（不得改动）----
+    epsilon_raw: int = 8          # ε = 8/255
+    epochs: int = 500             # 优化迭代数
+    alpha_feature: float = 500.0  # α（论文 §4.1）
+    beta_psy: float = 5e-3        # β（论文 §4.1）
+    weight_asr: float = 1.0       # 代码 E2E_VGuard.py:503
+    weight_l2: float = 0.1        # 代码 E2E_VGuard.py:507
+    lr: float = 1e-3              # SGD lr（代码 1e-3）
+    weight_decay: float = 0.95    # SGD wd（代码 0.95）
+    lr_min: float = 1e-6
+    lr_drop: float = 2.0
+    plateau_length: int = 5
+
+    # ---- 采样率 ----
+    out_sr: int = 24000           # protect.py TARGET_SR
+    asr_sr: int = 16000
+
+    # ---- 本组决策（论文未规定，见 repro.md D00x）----
+    device: str = "auto"          # D001
+    seed: int = 20251209          # D003：替论文的裸随机
+    target_text_policy: str = "random_slice"  # D004：与代码一致
+    pesq_mode: str = "wb"         # D005
+    metric_sr: int = 16000        # D005
+    chunk_seconds: float = 0.0    # D006：0=不切片；>0 时按窗口切片保护
+    whisper_model: str = "small"  # D007 评测用 Whisper（论文 medium）
+    asr_name: str = "wav2vec2-base"  # 目标 ASR（论文默认）
+    timbre_mode: str = "untargeted"
+
+    # ---- 攻击/信道模拟（加分项）----
+    mp3_bitrates: tuple = (128, 64, 32)
+    resample_rates: tuple = (16000, 8000)
+
+    def epsilon(self) -> float:
+        return self.epsilon_raw / 255.0
+
+    def resolve_device(self) -> str:
+        if self.device != "auto":
+            return self.device
+        try:
+            import torch
+
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        except Exception:  # noqa: BLE001
+            return "cpu"
+
+    def hash(self) -> str:
+        payload = json.dumps(asdict(self), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(payload.encode()).hexdigest()[:12]
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+CONFIG = Config()

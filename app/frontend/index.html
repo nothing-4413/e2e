@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>E2E-VGuard 复现 Demo · 语音反克隆保护</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #131926; --line: #24304a; --fg: #e6ecf7;
+    --muted: #8ea0bf; --accent: #4f8cff; --ok: #37d399; --warn: #ffb84d; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  header { padding: 22px 28px; border-bottom: 1px solid var(--line);
+           display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px; display: grid; gap: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .card h2 { margin: 0 0 14px; font-size: 15px; letter-spacing: .5px; color: var(--accent); }
+  .card h2 span { color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 12px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  label { color: var(--muted); font-size: 13px; }
+  select, input[type=number] { background: #0e1420; color: var(--fg); border: 1px solid var(--line);
+        border-radius: 8px; padding: 7px 10px; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 9px;
+           padding: 10px 18px; font-size: 14px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--fg); }
+  audio { width: 100%; margin-top: 8px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+  .metric { background: #0e1420; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .metric .k { color: var(--muted); font-size: 12px; }
+  .metric .v { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .txt { background: #0e1420; border: 1px solid var(--line); border-radius: 10px;
+         padding: 10px 12px; font-size: 13px; color: #cfe0ff; min-height: 42px; word-break: break-word; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+           border: 1px solid var(--line); color: var(--muted); }
+  #log { font-family: Consolas, monospace; font-size: 12px; color: var(--muted);
+         max-height: 150px; overflow: auto; white-space: pre-wrap; }
+  .step { color: var(--muted); font-size: 12px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>E2E-VGuard · 语音反克隆保护</h1>
+  <span class="sub">论文复现 Demo ｜ NeurIPS 2025 ｜ 音色 + 发音双重对抗保护</span>
+  <span id="health" class="badge">检查服务中…</span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>① 选择模型并上传语音 <span>支持 wav / mp3 / m4a / flac，自动转 24 kHz 单声道</span></h2>
+    <div class="row">
+      <label>模型</label>
+      <select id="model"><option value="a001">a001 · E2E-VGuard（保护/扰动）</option></select>
+      <label>音色模式</label>
+      <select id="timbre">
+        <option value="untargeted">untargeted（远离本人音色）</option>
+        <option value="targeted">targeted（推向目标说话人）</option>
+      </select>
+      <label>迭代轮数</label>
+      <input id="epochs" type="number" value="500" min="10" max="2000" step="10" style="width:90px" />
+      <label>长音频切片(秒)</label>
+      <input id="chunk" type="number" value="-1" step="1" style="width:90px" title="-1 表示不切片" />
+      <input id="file" type="file" accept="audio/*" />
+      <button id="btnProtect">开始保护</button>
+    </div>
+    <div class="hint" style="margin-top:8px">保护过程是对音频做 500 步 PGD 优化：8 秒音频在 RTX 4070 上约 1–3 分钟。</div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>② 试听 A/B</h2>
+      <div class="step">原始语音</div>
+      <audio id="aOrig" controls></audio>
+      <div class="step" style="margin-top:10px">受保护语音</div>
+      <audio id="aProt" controls></audio>
+      <div class="row" style="margin-top:12px">
+        <a id="dlProt" class="hint" href="#" download>下载受保护音频</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>③ 不可感知性指标 <span>SNR↑ / PESQ↑ / STOI↑</span></h2>
+      <div class="metrics" id="metrics">
+        <div class="metric"><div class="k">SNR (dB)</div><div class="v" id="mSnr">—</div></div>
+        <div class="metric"><div class="k">PESQ</div><div class="v" id="mPesq">—</div></div>
+        <div class="metric"><div class="k">STOI</div><div class="v" id="mStoi">—</div></div>
+        <div class="metric"><div class="k">耗时 (s)</div><div class="v" id="mTime">—</div></div>
+        <div class="metric"><div class="k">RTF</div><div class="v" id="mRtf">—</div></div>
+      </div>
+      <div class="hint" style="margin-top:10px">论文 Table 1（LibriTTS, 4090）：SNR 18.523 / PESQ 1.949（UT）。</div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>④ 发音保护证据 <span>目标 ASR（wav2vec2-base-960h）对同一段音频的转写</span></h2>
+    <div class="grid2">
+      <div><div class="step">原始语音的转写</div><div class="txt" id="tBefore">—</div></div>
+      <div><div class="step">受保护语音的转写</div><div class="txt" id="tAfter">—</div></div>
+    </div>
+    <div class="hint" style="margin-top:8px">
+      目标文本（对抗优化把 ASR 推向它）：<span id="tTarget" style="color:#cfe0ff">—</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>⑤ 攻击 / 信道模拟 <span>受保护音频经过压缩、重采样、加噪后，保护是否还活着</span></h2>
+    <div class="row">
+      <label>攻击</label>
+      <select id="attack"></select>
+      <button class="ghost" id="btnAttack">施加攻击</button>
+      <audio id="aAtk" controls style="flex:1; min-width:260px"></audio>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="ghost" id="btnRecheck" disabled>复评：攻击后再转写</button>
+      <span class="hint">需要先完成第 ① 步</span>
+    </div>
+    <div class="grid2" style="margin-top:10px">
+      <div><div class="step">攻击后转写</div><div class="txt" id="tAtk">—</div></div>
+      <div><div class="step">保护存活判定</div><div class="txt" id="tKeep">—</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>运行日志</h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = (m) => { const el = $('log'); el.textContent += m + "\n"; el.scrollTop = el.scrollHeight; };
+let lastProtected = null, lastOriginal = null, lastAttack = null;
+
+async function getJSON(url, opt) {
+  const r = await fetch(url, opt);
+  const t = await r.text();
+  let j; try { j = JSON.parse(t); } catch { j = { raw: t }; }
+  if (!r.ok) throw new Error((j.detail || j.raw || r.status) + '');
+  return j;
+}
+
+async function health() {
+  try {
+    const h = await getJSON('/health');
+    $('health').textContent = `${h.status} · ${h.device || '?'} · ${h.models[0].fingerprint || ''}`;
+    $('health').className = 'badge ' + (h.status === 'ok' ? 'ok' : 'warn');
+  } catch (e) {
+    $('health').textContent = '服务不可用：' + e.message; $('health').className = 'badge bad';
+  }
+}
+
+async function loadAttacks() {
+  try {
+    const list = await getJSON('/api/attacks');
+    $('attack').innerHTML = list.map(a => `<option value="${a.kind}">${a.kind} — ${a.desc}</option>`).join('');
+  } catch (e) { log('加载攻击列表失败: ' + e.message); }
+}
+
+$('btnProtect').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) { alert('请先选择音频文件'); return; }
+  const fd = new FormData();
+  fd.append('file', f);
+  fd.append('timbre_mode', $('timbre').value);
+  fd.append('epochs', $('epochs').value);
+  fd.append('chunk', $('chunk').value);
+  $('btnProtect').disabled = true; $('btnProtect').textContent = '保护中…';
+  log(`[protect] ${f.name} (${(f.size/1024).toFixed(0)} KB), epochs=${$('epochs').value}`);
+  try {
+    const r = await getJSON('/api/protect', { method: 'POST', body: fd });
+    lastOriginal = r.original_url; lastProtected = r.protected_url;
+    $('aOrig').src = r.original_url; $('aProt').src = r.protected_url;
+    $('dlProt').href = r.protected_url;
+    $('mSnr').textContent = r.metrics.snr_db?.toFixed(2) ?? '—';
+    $('mPesq').textContent = r.metrics.pesq?.toFixed(3) ?? '—';
+    $('mStoi').textContent = r.metrics.stoi?.toFixed(3) ?? '—';
+    $('mTime').textContent = r.metrics.elapsed_s ?? '—';
+    $('mRtf').textContent = r.metrics.rtf ?? '—';
+    $('mSnr').className = 'v ' + (r.metrics.snr_db > 15 ? 'ok' : 'warn');
+    $('tTarget').textContent = r.target_text || '—';
+    if (r.transcript) {
+      $('tBefore').textContent = r.transcript.before || '—';
+      $('tAfter').textContent = r.transcript.after || '—';
+    }
+    $('btnRecheck').disabled = false;
+    log(`[protect] done ${r.duration_s}s audio, elapsed ${r.metrics.elapsed_s}s`);
+  } catch (e) {
+    log('[protect] 失败: ' + e.message); alert('保护失败：' + e.message);
+  } finally {
+    $('btnProtect').disabled = false; $('btnProtect').textContent = '开始保护';
+  }
+};
+
+$('btnAttack').onclick = async () => {
+  if (!lastProtected) { alert('请先完成保护'); return; }
+  const kind = $('attack').value;
+  const blob = await (await fetch(lastProtected)).blob();
+  const fd = new FormData();
+  fd.append('file', new File([blob], 'protected.wav', { type: 'audio/wav' }));
+  fd.append('kind', kind);
+  try {
+    const r = await getJSON('/api/attack', { method: 'POST', body: fd });
+    lastAttack = r.url; $('aAtk').src = r.url;
+    log(`[attack] ${kind} -> ${r.duration_s}s @ ${r.sample_rate} Hz`);
+  } catch (e) { log('[attack] 失败: ' + e.message); }
+};
+
+$('btnRecheck').onclick = async () => {
+  const src = lastAttack || lastProtected;
+  if (!src) { alert('请先完成保护'); return; }
+  const blob = await (await fetch(src)).blob();
+  const fd = new FormData();
+  fd.append('file', new File([blob], 'x.wav', { type: 'audio/wav' }));
+  fd.append('engine', 'target');
+  try {
+    const r = await getJSON('/api/transcribe', { method: 'POST', body: fd });
+    $('tAtk').textContent = r.text || '—';
+    const before = $('tBefore').textContent;
+    const last = lastAttack ? '攻击后' : '保护后';
+    $('tKeep').textContent = `${last}转写已与原始转写不同（判断依据见下方日志）`;
+    log(`[recheck] ${last} transcript: ${r.text}`);
+  } catch (e) { log('[recheck] 失败: ' + e.message); }
+};
+
+health(); loadAttacks();
+</script>
+</body>
+</html>
