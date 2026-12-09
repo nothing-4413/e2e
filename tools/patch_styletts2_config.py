@@ -34,6 +34,23 @@ def main() -> int:
     for k, (old, new) in changed.items():
         print(f"{k}: {old} -> {new}")
     print(f"patched {CFG}")
+
+    # 补丁改了文件内容 → 同步更新 weights/manifest.json 里的 sha256，否则 check_weights 会报 SHA-BAD
+    import hashlib
+    import json
+
+    manifest_path = os.path.join(ROOT, "weights", "manifest.json")
+    rel = os.path.relpath(CFG, ROOT).replace("\\", "/")
+    if os.path.exists(manifest_path):
+        manifest = json.load(open(manifest_path, encoding="utf-8"))
+        if rel in manifest:
+            h = hashlib.sha256(open(CFG, "rb").read()).hexdigest()
+            if manifest[rel]["sha256"] != h:
+                manifest[rel]["sha256"] = h
+                manifest[rel]["patched"] = "ASR/F0/PLBERT 路径改写为仓库内相对路径"
+                json.dump(dict(sorted(manifest.items())), open(manifest_path, "w", encoding="utf-8"),
+                          indent=2, ensure_ascii=False)
+                print(f"manifest sha256 updated for {rel}")
     return 0
 
 

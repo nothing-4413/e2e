@@ -22,8 +22,8 @@ RUN python -m pip install --upgrade pip \
 
 COPY . .
 
-# third_party 若以子模块方式提供，构建上下文中必须已 init
-RUN test -d third_party/E2E-VGuard || (echo "缺少 third_party/E2E-VGuard（git submodule update --init）" && exit 1)
+# third_party 不在仓库里：构建前先在宿主机执行 python tasks.py upstream
+RUN test -d third_party/E2E-VGuard || (echo "缺少 third_party/E2E-VGuard，先跑 python tasks.py upstream" && exit 1)
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=5 \

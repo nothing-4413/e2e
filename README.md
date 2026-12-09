@@ -27,8 +27,8 @@
 ## 1. 快速开始（Windows，已实测环境）
 
 ```powershell
-# 0) 拿到代码（third_party 是子模块）
-git clone --recursive https://github.com/nothing-4413/e2e.git
+# 0) 拿到代码（官方实现不在本仓库里，setup 时按固定 commit 拉取）
+git clone https://github.com/nothing-4413/e2e.git
 cd e2e
 
 # 1) 装依赖（Python 3.10 嵌入式 + torch 2.3.0+cu121）
@@ -137,7 +137,7 @@ make setup && make demo && make serve
 ├─ src/plugins/a001/                   # 适配器 + 上游兼容垫片 + 消融
 ├─ app/{backend,frontend}/             # 服务 + 单页界面
 ├─ tools/                              # 下载/校验/评测/manifest/PDF 抽取
-├─ third_party/E2E-VGuard/             # 官方实现（子模块，零修改）
+├─ third_party/E2E-VGuard/             # 官方实现（`tasks.py upstream` 拉取，零修改）
 ├─ checkpoints/  data/  results/       # 权重（gitignore）/ 清单 / run
 ├─ docs/                               # 论文全文文本、报告、PPT
 └─ docker/                             # 部署
@@ -154,7 +154,27 @@ make setup && make demo && make serve
 7. **Windows 环境**：与论文 Ubuntu 环境的数值差异在 1e-6 量级，但 CUDA kernel 不同可能放大到 1e-4。
 8. **华为云未实测**：`docs/deploy.md` 只有可执行步骤，没有公网 URL 与截图。
 
-## 8. 引用与声明
+## 8. 本机实测记录（2026-12-09，RTX 4070 Laptop 8 GB）
+
+```text
+# /health
+{"status":"ok","device":"cuda","models":[{"slug":"a001","fingerprint":"3e401cf6c64381af"}],
+ "git_sha":"911fbaf","error":null,"uptime_s":53.2}
+
+# /api/protect（官方样例 5.8 s，20 步，仅验证链路）
+{"metrics":{"snr_db":19.0447,"pesq":null,"stoi":0.901,"elapsed_s":415.6,"rtf":71.13},
+ "transcript":{"before":"by degrees both hepburn and coulston were introduced ...",
+               "after":"trited retes cat earth black coses to on f more inproduce ..."}}
+
+# 500 步完整跑（results/demo/2026-12-09T16-50-38/report.json）
+ours  : SNR 19.192 dB / STOI 0.9029 / 459.5 s
+author: SNR 19.221 dB / STOI 0.9023      ← 仓库自带的 *_protected.wav
+```
+
+`python tools/check_weights.py` → `ALL OK`；`python -m pytest -q tests` → `10 passed`；
+`python tools/parity_check.py` → `PARITY OK`。
+
+## 9. 引用与声明
 
 ```bibtex
 @inproceedings{e2e-vguard,

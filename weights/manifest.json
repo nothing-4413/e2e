@@ -21,7 +21,8 @@
     "repo": "yl4579/StyleTTS2-LibriTTS",
     "remote": "Models/LibriTTS/config.yml",
     "size": 1859,
-    "sha256": "0bbe2ea77a05b1f10d11144c68c1148a56d50d49b3b3660a1e8ffbef2041310e"
+    "sha256": "c5f37629b3c6266dcd82b85c6acdb34163fed230d3e7fbc6cf91417c7aaec559",
+    "patched": "ASR/F0/PLBERT 路径改写为仓库内相对路径"
   },
   "checkpoints/StyleTTS2/base_models/epochs_2nd_00020.pth": {
     "repo": "yl4579/StyleTTS2-LibriTTS",
