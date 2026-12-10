@@ -49,10 +49,22 @@ def ensure_python() -> str:
     return PY
 
 
+def _git_flags() -> list:
+    """git 的 SSL 后端与代理在不同平台上不一样：Windows 需要 openssl+代理，
+    Linux 只有 gnutls 且云主机通常直连。写错会得到 `Unsupported SSL backend 'openssl'`。"""
+    flags = []
+    if os.name == "nt":
+        flags += ["-c", "http.sslBackend=openssl",
+                  "-c", f"http.proxy={PROXY}", "-c", f"https.proxy={PROXY}"]
+    elif os.environ.get("E2E_PROXY"):
+        flags += ["-c", f"http.proxy={os.environ['E2E_PROXY']}",
+                  "-c", f"https.proxy={os.environ['E2E_PROXY']}"]
+    return flags
+
+
 def cmd_upstream(_args) -> int:
     """拉取三个官方实现到 third_party/ 并 pin 到固定 commit（都不进本仓库）。"""
-    git = ["git", "-c", "http.sslBackend=openssl",
-           "-c", f"http.proxy={PROXY}", "-c", f"https.proxy={PROXY}"]
+    git = ["git"] + _git_flags()
     rc = 0
     for name, url, branch, commit in UPSTREAMS:
         dst = os.path.join(ROOT, "third_party", name)

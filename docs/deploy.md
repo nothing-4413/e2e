@@ -2,8 +2,23 @@
 
 > 目标：**公网 URL + `/health` 200 + 助教能自己点完"上传→保护→试听→攻击→复评"**，
 > 也就是课程"华为云部署 10 分"的三条判据。
-> **状态：脚本已写好并在本机逐条核对，但还没有在华为云上实跑过**（本机是 Windows、无 Docker）。
-> 第一次部署约 **45–60 分钟**，其中构建镜像 10–15 分钟。
+> **状态：已在一台华为云 ECS（Ubuntu 22.04 / 8 vCPU / 16 GB / 无 GPU）上完成实测**（2026-12-10），
+> 公网地址 `http://124.70.77.58:8000`，两个模型都 `ready:true`。见 §11 实测记录。
+
+---
+
+## 实测环境（本次真实部署）
+
+| 项 | 值 |
+| --- | --- |
+| 规格 | 通用计算型，8 vCPU / 16 GB 内存 / 59 GB 系统盘（**无 GPU**） |
+| 镜像 | Ubuntu 22.04.5 LTS |
+| 公网 | EIP 按流量计费，带宽上限 100 Mbit/s |
+| 运行方式 | **原生 Python 3.10 + systemd**（`e2e.service`），非 Docker |
+| 公网地址 | `http://124.70.77.58:8000` |
+
+为什么最后没用 Docker：这台机器到 PyPI 的链路对个别包（pillow）反复超时，Docker 构建卡在 pip 阶段；
+**同样的依赖在原生的 systemd 服务里跑通了**。两个方案都保留（见 §5 与 §5.1），GPU 机型建议用 Docker。
 
 ---
 
@@ -228,3 +243,67 @@ CPU_ONLY=1 bash deploy/setup_app.sh
 - **a001**：前端把"迭代轮数"改成 **20**，5.8 s 音频约 **60–90 秒**（实测 20 步 SNR 已到 19.04 dB，
   与 500 步的 19.19 dB 几乎一样）→ 演示够用，不会当场卡住；
 - 加分项的矩阵图、频带图提前在本地跑好，云端只做演示。
+
+---
+
+## 11. 实测记录（2026-12-10，华为云 ECS，无 GPU）
+
+**地址**：`http://124.70.77.58:8000`
+
+```
+GET /health
+{"status":"ok","device":"cpu",
+ "models":[{"slug":"a001","fingerprint":"b53a33c79e2bcf01","ready":true},
+           {"slug":"a009","fingerprint":"833df8ad921faddb","ready":true}],
+ "git_sha":"2fdb902","error":null}
+```
+
+| 测试 | 结果 |
+| --- | --- |
+| a009 保护 5.8 s 音频 | **2.6 s 端到端**，protect 60 ms，**RTC 6.2e-4**，SNR 10.80 dB，STOI 0.844 |
+| a001 保护 5 步 | 12.3 s 端到端（protect 11.65 s），SNR 16.68 dB，STOI 0.911 |
+| 受保护音频下载 | 200，185 KB |
+| 前端首页 | 200 |
+| 服务常驻 | `systemctl enable --now e2e`（重启自动拉起） |
+| 首次 UFP 训练 | 20 条 × 40 步，CPU 上约 **10 分钟**（`python3 tools/fit_a009.py`，产物 460 KB `.npz`） |
+
+**CPU 上的性能结论**：
+
+- **a009 完全够用**（RTC≈6e-4，实时演示无压力）；
+- **a001 每步约 2.3 s**：20 步 ≈ 45 s、50 步 ≈ 2 分钟、500 步 ≈ 20 分钟 → 演示用 **20–50 步**，
+  SNR 已经到 16–19 dB，与 500 步差别很小；
+- 8 vCPU/16 GB 是这条链路的下限，2 GB 内存会在加载模型时就 OOM。
+
+### 11.1 本次部署踩到的坑（都已修进脚本）
+
+| 现象 | 原因 | 修复 |
+| --- | --- | --- |
+| `tasks.py upstream` 报 `Unsupported SSL backend 'openssl'` | 为 Windows 写的 `-c http.sslBackend=openssl` 在 Linux 上无效 | 按平台给 git 参数（`_git_flags()`） |
+| github.com clone 超时 | 云主机到 GitHub 不稳定 | 本地打包 `third_party` 用 `scp` 上传（脚本支持，见 §12） |
+| `docker build` 卡在 pip | 容器到 PyPI 的读超时（个别包 15 s 断流） | `PIP_DEFAULT_TIMEOUT=120` + 重试 + 清华镜像 |
+| `Router.__init__() got an unexpected keyword 'on_startup'` | starlette 版本太新 | 钉 `starlette==0.37.2` |
+| `pydantic_core` 符号缺失 | pydantic 与 core 版本不匹配 | 钉 `pydantic==2.8.2` + `pydantic-core==2.20.1` |
+| `import torch` 报 `_C` / `typing_extensions` 缺失 | 用 `--no-deps` 装漏了传递依赖 | `deploy/native_fix_deps.sh` 多轮补齐 |
+| a009 首次请求超时 | 首次要现训 UFP（CPU 约 10 分钟） | 预训练：`python3 tools/fit_a009.py` |
+
+---
+
+## 12. 原生部署（Docker 装不上时的兜底，本次实际用的就是它）
+
+```bash
+# 1) 系统依赖 + Python 依赖（逐包安装，绕开 pip 解析器超时）
+sudo bash deploy/native_install.sh          # 或 deploy/native_install_nodeps.sh（更稳）
+sudo bash deploy/native_fix_deps.sh         # 补齐传递依赖（跑 2–3 次直到无 MISS）
+
+# 2) 预训练 a009 的通用扰动（可选，但强烈建议：省掉首次请求的 10 分钟）
+E2E_DEVICE=cpu python3 tools/fit_a009.py --train 20 --steps 40
+
+# 3) 装成 systemd 服务（重启自动拉起）
+sudo cp deploy/e2e.service /etc/systemd/system/e2e.service
+sudo systemctl daemon-reload && sudo systemctl enable --now e2e
+curl -s http://127.0.0.1:8000/health
+```
+
+> `deploy/e2e.service` 里的环境变量（`E2E_DEVICE=cpu`、`E2E_CHUNK_SECONDS=8`、
+> `HF_ENDPOINT=https://hf-mirror.com`、`HF_HOME=/opt/e2e/checkpoints/hf`）就是本次跑通的配置。
+
