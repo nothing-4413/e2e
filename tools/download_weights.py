@@ -13,7 +13,24 @@ import sys
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROXIES = [None, "http://127.0.0.1:7890"]
+
+# 国内直连用 hf-mirror.com；云主机上通过 HF_ENDPOINT 注入（见 docker/docker-compose.yml）
+HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+
+
+def _proxies() -> list:
+    """优先级：E2E_PROXY > HTTPS_PROXY > HTTP_PROXY > 直连 > 本机 Clash 7890。"""
+    out = []
+    for key in ("E2E_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        v = os.environ.get(key)
+        if v:
+            out.append(v)
+            break
+    out += [None, "http://127.0.0.1:7890"]
+    return out
+
+
+PROXIES = _proxies()
 
 # (repo, 远端路径, 本地相对路径)
 FILES = [
@@ -78,7 +95,7 @@ def sha256_of(path: str) -> str:
 def download(repo: str, remote: str, local_rel: str) -> dict:
     dest = os.path.join(ROOT, local_rel)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    url = f"https://huggingface.co/{repo}/resolve/main/{remote}?download=true"
+    url = f"{HF_ENDPOINT}/{repo}/resolve/main/{remote}?download=true"
     if os.path.exists(dest) and os.path.getsize(dest) > 1024:
         print(f"[skip] {local_rel} ({os.path.getsize(dest)/1e6:.1f} MB)")
     else:

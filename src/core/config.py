@@ -85,13 +85,17 @@ class Config:
     asr_sr: int = 16000
 
     # ---- 本组决策（论文未规定，见 repro.md D00x）----
-    device: str = "auto"          # D001
+    device: str = field(default_factory=lambda: os.environ.get("E2E_DEVICE", "auto"))  # D001
     seed: int = 20251209          # D003：替论文的裸随机
     target_text_policy: str = "random_slice"  # D004：与代码一致
     pesq_mode: str = "wb"         # D005
     metric_sr: int = 16000        # D005
-    chunk_seconds: float = 0.0    # D006：0=不切片；>0 时按窗口切片保护
-    whisper_model: str = "base"   # D007 评测用 Whisper（论文 medium）
+    chunk_seconds: float = field(
+        default_factory=lambda: float(os.environ.get("E2E_CHUNK_SECONDS", "0"))
+    )  # D006：0=不切片；>0 时按窗口切片保护
+    whisper_model: str = field(
+        default_factory=lambda: os.environ.get("E2E_WHISPER", "base")
+    )  # D007 评测用 Whisper（论文 medium）
     asr_name: str = "wav2vec2-base"  # 目标 ASR（论文默认）
     timbre_mode: str = "untargeted"
 

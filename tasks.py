@@ -89,16 +89,26 @@ def cmd_setup(args) -> int:
 
 
 def cmd_link(_args) -> int:
-    """在 third_party/E2E-VGuard 下建 checkpoints junction（上游用相对路径读权重）。"""
+    """在 third_party/E2E-VGuard 下建 checkpoints 链接（上游用相对路径读权重）。
+
+    POSIX 用**相对**符号链接（../../checkpoints）：宿主机和容器里的路径布局不同，
+    绝对链接搬进容器就断了。
+    """
     target = os.path.join(ROOT, "third_party", "E2E-VGuard", "checkpoints")
+    src = os.path.join(ROOT, "checkpoints")
+    os.makedirs(src, exist_ok=True)
+    if os.path.islink(target):
+        if os.path.exists(target):
+            print(f"link exists: {target}")
+            return 0
+        os.unlink(target)  # 断链（比如从另一台机器拷过来的绝对链接）
     if os.path.exists(target):
         print(f"junction exists: {target}")
         return 0
-    src = os.path.join(ROOT, "checkpoints")
-    os.makedirs(src, exist_ok=True)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
     if os.name == "nt":
         return run(["cmd", "/c", "mklink", "/J", target, src])
-    return run(["ln", "-s", src, target])
+    return run(["ln", "-s", os.path.join("..", "..", "checkpoints"), target])
 
 
 def cmd_pull_weights(_args) -> int:

@@ -148,6 +148,18 @@ make setup && make demo && make serve
 | `python tasks.py serve` | FastAPI + 前端 |
 | `python tasks.py test` | 单测 |
 | `python tasks.py parity` | 与冻结基线比容差 |
+
+### 5.1 部署到华为云（详见 [`docs/deploy.md`](docs/deploy.md)）
+
+```bash
+# 在 ECS（Ubuntu 22.04）上，仓库已在 /opt/e2e
+sudo bash deploy/install_docker.sh          # Docker + NVIDIA 容器运行时（含自检）
+bash deploy/setup_app.sh                    # 上游仓库 + 权重 + 构建 + 启动 + 健康轮询
+bash deploy/smoke.sh http://<EIP>:8000      # 部署后自检（对应验收三条判据）
+```
+
+CPU 机型：`CPU_ONLY=1 bash deploy/setup_app.sh`（a009 实时、a001 建议 20 步）。
+国内直连 HF：`export HF_ENDPOINT=https://hf-mirror.com`；VITS 那份权重需从本机 `scp` 上传。
 | `python tasks.py freeze --run results/runs/xxx` | 冻结基线 |
 
 ## 6. 目录
