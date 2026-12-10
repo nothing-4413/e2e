@@ -1,15 +1,18 @@
-﻿"""鍞竴鍛戒护鍏ュ彛锛圵indows 鏃?make 鏃剁敤瀹冿紱Makefile 鍙槸钖勫皝瑁咃級銆?
-    python tasks.py setup            # 瑁呬緷璧?+ 寤?junction + 鎷夋潈閲?    python tasks.py pull-weights     # 鍙媺鏉冮噸骞舵牎楠?sha256
-    python tasks.py demo             # 鍗曟潯鍐掔儫锛氫繚鎶?-> 鎸囨爣
+"""唯一命令入口（Windows 无 make 时用它；Makefile 只是薄封装）。
+
+    python tasks.py setup            # 装依赖 + 建 junction + 拉上游仓库 + 拉权重
+    python tasks.py upstream         # 只拉三个官方仓库（pin 到固定 commit）
+    python tasks.py pull-weights     # 只拉权重并校验 sha256
+    python tasks.py demo             # 单条冒烟：保护 -> 指标
     python tasks.py eval EXP=paper_table LIMIT=3
-    python tasks.py matrix           # 淇￠亾鐭╅樀锛堝姞鍒嗛」 L2锛?    python tasks.py serve            # 璧?FastAPI + 鍓嶇
-    python tasks.py test             # 鍗曟祴
-    python tasks.py parity           # 涓庡喕缁撳熀绾挎瘮瀹瑰樊
+    python tasks.py matrix           # 信道矩阵（加分项 L2）
+    python tasks.py serve            # 起 FastAPI + 前端
+    python tasks.py test             # 单测
+    python tasks.py parity           # 与冻结基线比容差
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
@@ -17,6 +20,16 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.join(ROOT, ".py310", "python.exe")
 PROXY = os.environ.get("HTTP_PROXY", "http://127.0.0.1:7890")
+
+UPSTREAMS = [
+    # (名字, URL, 分支, commit)
+    ("E2E-VGuard", "https://github.com/wxzyd123/E2E-VGuard.git", "main",
+     "f303c1d74d0a0309e397b720baf3b22458d97268"),
+    ("Enkidu", "https://github.com/NoobCodeNameless/Enkidu.git", "main",
+     "93c388e4ec5adfa66eabb230c4d8790d300f23a9"),
+    ("speaker-anonymization", "https://github.com/DigitalPhonetics/speaker-anonymization.git", "codeswitching",
+     "0e688e400b5bebb74c0beaeaf257eb58f0ebe25c"),
+]
 
 
 def run(cmd: list[str], **kw) -> int:
@@ -27,31 +40,40 @@ def run(cmd: list[str], **kw) -> int:
 def ensure_python() -> str:
     if not os.path.exists(PY):
         print(
-            "缂哄皯 .py310锛圥ython 3.10 宓屽叆寮忓彂琛岀増锛夈€俓n"
+            "缺少 .py310（Python 3.10 嵌入式发行版）。\n"
             "  1) python tools/fetch.py https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip tools/bin/py310-embed.zip\n"
-            "  2) 瑙ｅ帇鍒?.py310/锛屾妸 python310._pth 鏀规垚: python310.zip / . / Lib\\site-packages / import site\n"
-            "  3) python tools/fetch.py <pip wheel> tools/bin/pip.whl 鍚庤В鍘嬭繘 .py310/Lib/site-packages\n"
+            "  2) 解压到 .py310/，把 python310._pth 改成: python310.zip / . / Lib\\site-packages / .. / import site\n"
+            "  3) python tools/fetch.py <pip wheel> tools/bin/pip.whl 后解压进 .py310/Lib/site-packages\n"
         )
         sys.exit(2)
     return PY
 
 
 def cmd_upstream(_args) -> int:
-    """鎷夊彇瀹樻柟瀹炵幇鍒?third_party/E2E-VGuard 骞?pin 鍒板浐瀹?commit銆?""
-    import subprocess as sp
-
-    dst = os.path.join(ROOT, "third_party", "E2E-VGuard")
-    commit = "f303c1d74d0a0309e397b720baf3b22458d97268"
-    if os.path.isdir(os.path.join(dst, ".git")):
-        print(f"upstream exists: {dst}")
-        return 0
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    git = ["git", "-c", f"http.sslBackend=openssl",
+    """拉取三个官方实现到 third_party/ 并 pin 到固定 commit（都不进本仓库）。"""
+    git = ["git", "-c", "http.sslBackend=openssl",
            "-c", f"http.proxy={PROXY}", "-c", f"https.proxy={PROXY}"]
-    rc = run(git + ["clone", "https://github.com/wxzyd123/E2E-VGuard.git", dst])
-    if rc != 0:
-        return rc
-    return run(git + ["-C", dst, "checkout", commit])
+    rc = 0
+    for name, url, branch, commit in UPSTREAMS:
+        dst = os.path.join(ROOT, "third_party", name)
+        if os.path.isdir(os.path.join(dst, ".git")):
+            print(f"upstream exists: {name}")
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        rc = run(git + ["clone", "--depth", "1", "-b", branch,
+                        "--no-recurse-submodules", url, dst])
+        if rc != 0:
+            print(f"[warn] {name} clone failed (rc={rc})，跳过")
+            continue
+        if run(git + ["-C", dst, "cat-file", "-e", commit]) == 0:
+            run(git + ["-C", dst, "checkout", commit])
+        try:
+            sha = subprocess.check_output(
+                ["git", "-C", dst, "rev-parse", "--short", "HEAD"]).decode().strip()
+        except Exception:  # noqa: BLE001
+            sha = "?"
+        print(f"[info] {name} @ {sha}")
+    return rc
 
 
 def cmd_setup(args) -> int:
@@ -67,7 +89,7 @@ def cmd_setup(args) -> int:
 
 
 def cmd_link(_args) -> int:
-    """鍦?third_party/E2E-VGuard 涓嬪缓 checkpoints junction锛堜笂娓哥敤鐩稿璺緞璇绘潈閲嶏級銆?""
+    """在 third_party/E2E-VGuard 下建 checkpoints junction（上游用相对路径读权重）。"""
     target = os.path.join(ROOT, "third_party", "E2E-VGuard", "checkpoints")
     if os.path.exists(target):
         print(f"junction exists: {target}")
@@ -117,10 +139,24 @@ def cmd_eval(args) -> int:
     return run(argv)
 
 
+def cmd_eval_a009(args) -> int:
+    ensure_python()
+    argv = [PY, "tools/evaluate_a009.py", "--manifest", args.manifest,
+            "--train", str(args.train or 20), "--test", str(args.limit or 4)]
+    if args.steps:
+        argv += ["--steps", str(args.steps)]
+    if args.device:
+        argv += ["--device", args.device]
+    if args.tag:
+        argv += ["--tag", args.tag]
+    return run(argv)
+
+
 def cmd_matrix(args) -> int:
     ensure_python()
     return run([PY, "tools/evaluate.py", "--exp", "matrix", "--manifest", args.manifest,
-                "--limit", str(args.limit or 3), "--chunk", str(args.chunk if args.chunk is not None else 0),
+                "--limit", str(args.limit or 3),
+                "--chunk", str(args.chunk if args.chunk is not None else 0),
                 "--tag", args.tag or "bonus"])
 
 
@@ -143,25 +179,27 @@ def cmd_test(_args) -> int:
 
 def cmd_parity(args) -> int:
     ensure_python()
-    return run([PY, "tools/parity_check.py", "--baseline", args.baseline or "results/baseline/a001.json"])
+    return run([PY, "tools/parity_check.py",
+                "--baseline", args.baseline or "results/baseline/a001.json"])
 
 
 def cmd_freeze(args) -> int:
     ensure_python()
-    return run([PY, "tools/freeze_baseline.py", "--run", args.run, "--out",
-                args.out or "results/baseline/a001.json"])
+    return run([PY, "tools/freeze_baseline.py", "--run", args.run,
+                "--out", args.out or "results/baseline/a001.json"])
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    for name, fn in [
-        ("setup", cmd_setup), ("upstream", cmd_upstream), ("link", cmd_link), ("pull-weights", cmd_pull_weights),
-        ("demo", cmd_demo), ("eval", cmd_eval), ("matrix", cmd_matrix),
-        ("ablation", cmd_ablation), ("serve", cmd_serve), ("test", cmd_test),
-        ("parity", cmd_parity), ("freeze", cmd_freeze),
-    ]:
+    targets = [
+        ("setup", cmd_setup), ("upstream", cmd_upstream), ("link", cmd_link),
+        ("pull-weights", cmd_pull_weights), ("demo", cmd_demo), ("eval", cmd_eval),
+        ("eval-a009", cmd_eval_a009), ("matrix", cmd_matrix), ("ablation", cmd_ablation),
+        ("serve", cmd_serve), ("test", cmd_test), ("parity", cmd_parity), ("freeze", cmd_freeze),
+    ]
+    for name, fn in targets:
         p = sub.add_parser(name)
         p.set_defaults(func=fn)
         p.add_argument("rest", nargs="*")
@@ -170,6 +208,8 @@ def main() -> int:
         p.add_argument("--limit", type=int, default=0)
         p.add_argument("--device", default="")
         p.add_argument("--epochs", type=int, default=0)
+        p.add_argument("--steps", type=int, default=0)
+        p.add_argument("--train", type=int, default=0)
         p.add_argument("--chunk", type=float, default=None)
         p.add_argument("--tag", default="")
         p.add_argument("--host", default="0.0.0.0")
@@ -184,4 +224,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

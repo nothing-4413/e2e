@@ -1,0 +1,201 @@
+"""a009（Enkidu）评测：UFP 一次性训练 + 实时叠加，测 RTC / 可懂度 / 声纹漂移 / 噪声档位。
+
+与 a001 的 evaluate.py 分开，因为 a009 多了一个"训练通用扰动"的阶段（语义不同）。
+指标口径（papers/a009/repro.md 会写清）：
+  secs      = cos(E(x), E(x̃))，ECAPA 余弦；论文的 UFP 训练目标就是压这个
+  reject    = secs < 0.2922（论文 Table 3 的 ECAPA EER 阈值）→ 视作"验证失败/保护成功"
+  spr_proxy = mean(reject)，**代理指标**：论文 SPR 还要经过 TTS 克隆，这里没有 TTS
+  wer       = Whisper(原音转写) vs Whisper(保护后转写)，对应论文"可懂度不变"的说法
+  rtc       = 处理时间 / 音频时长（论文 Figure 3 的口径）
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import time
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+
+from src.core import attacks as atk  # noqa: E402
+from src.core.config import CONFIG  # noqa: E402
+from src.core.io import Audio, load_audio, manifest_sha256, read_manifest, resample  # noqa: E402
+from src.core.metrics import mean, snr_db, stoi_score, wer  # noqa: E402
+from src.core.runner import Run, env_fingerprint, tee_stdout  # noqa: E402
+from src.plugins.a009.adapter import A009Adapter  # noqa: E402
+
+
+def _cos(a: np.ndarray, b: np.ndarray) -> float:
+    d = (np.linalg.norm(a) * np.linalg.norm(b)) + 1e-8
+    return float(np.dot(a.reshape(-1), b.reshape(-1)) / d)
+
+
+def _clean(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return v
+    return None if not np.isfinite(f) else round(f, 4)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--manifest", default="libritts_subset")
+    ap.add_argument("--train", type=int, default=CONFIG.enkidu_train_samples)
+    ap.add_argument("--test", type=int, default=4)
+    ap.add_argument("--steps", type=int, default=CONFIG.enkidu_steps)
+    ap.add_argument("--device", default=CONFIG.device)
+    ap.add_argument("--levels", default="0.1,0.2,0.3,0.4,0.5,0.7,1.0")
+    ap.add_argument("--tag", default="")
+    args = ap.parse_args()
+
+    CONFIG.device = args.device
+    CONFIG.enkidu_steps = args.steps
+
+    path = os.path.join(ROOT, "data", "manifests", f"{args.manifest}.jsonl")
+    rows = read_manifest(path)
+    train_rows, test_rows = rows[: args.train], rows[args.train: args.train + args.test]
+    print(f"manifest n={len(rows)} train={len(train_rows)} test={len(test_rows)} steps={args.steps}")
+
+    run = Run(ROOT, "a009", "paper_table", args.tag)
+    with tee_stdout(run):
+        run.dump("env.json", env_fingerprint(ROOT))
+        run.dump("config.json", CONFIG.to_json())
+        open(os.path.join(run.dir, "cmd.txt"), "w", encoding="utf-8").write(" ".join(sys.argv) + "\n")
+
+        ad = A009Adapter(CONFIG)
+        ad.load()
+        from src.core.metrics import SpeakerEmbedder
+
+        emb = SpeakerEmbedder.get(device=ad.device, savedir=os.path.join(ROOT, "checkpoints", "ecapa"))
+
+        train_audios = [load_audio(os.path.join(ROOT, r["path"]), sr=16000) for r in train_rows]
+        if ad.load_ufp():
+            fit_meta = ad.fit_meta
+            print(f"[fit] 复用缓存 UFP: {fit_meta}")
+        else:
+            fit_meta = ad.fit(train_audios, tag=f"n{args.train}s{args.steps}")
+            print(f"[fit] {fit_meta}")
+
+        # ---- 域内（训练集）声纹漂移：论文的"用户特定 UFP"设定 ----
+        in_domain = []
+        for r in train_rows:
+            xx = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
+            xp, _m = ad.apply(xx)
+            s = _cos(emb.embed(xx.wav, 16000), emb.embed(xp.wav, 16000))
+            in_domain.append(s)
+        print(f"[in-domain] secs={mean(in_domain):.4f} "
+              f"reject={mean([1.0 if s < CONFIG.asv_threshold else 0.0 for s in in_domain]):.2f}")
+
+        # ---- 默认档位：逐条保护 + 指标 ----
+        samples = []
+        for i, r in enumerate(test_rows):
+            x = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
+            xp, meta = ad.apply(x)
+            ref = ad.transcribe(x)
+            hyp = ad.transcribe(xp)
+            e0 = emb.embed(x.wav, 16000)
+            e1 = emb.embed(xp.wav, 16000)
+            secs = _cos(e0, e1)
+            rec = {
+                "id": i, "path": r["path"], "dur": round(x.duration, 3),
+                "snr_db": _clean(meta["snr_db"]),
+                "stoi": _clean(stoi_score(x.wav, xp.wav, 16000)),
+                "secs": round(secs, 4),
+                "reject": bool(secs < CONFIG.asv_threshold),
+                "wer": round(wer(ref, hyp), 4),
+                "rtc_gpu": round(meta["rtc"], 6),
+                "ref_text": ref.strip(), "prot_text": hyp.strip(),
+            }
+            samples.append(rec)
+            print(f"[{i+1}/{len(test_rows)}] secs={rec['secs']:.3f} stoi={rec['stoi']} "
+                  f"snr={rec['snr_db']} wer={rec['wer']} rtc={rec['rtc_gpu']}")
+
+        # ---- 长音频 RTC 曲线（把样例平铺到 1/5/10/30/60 s，GPU）----
+        rtc_curve = []
+        if test_rows:
+            base = load_audio(os.path.join(ROOT, test_rows[0]["path"]), sr=16000).wav
+            for sec in (1, 5, 10, 30, 60):
+                n = int(sec * 16000)
+                reps = int(np.ceil(n / len(base)))
+                long_wav = np.tile(base, reps)[:n].astype(np.float32)
+                times = []
+                for _ in range(3):
+                    _o, mm = ad.apply(Audio(wav=long_wav, sr=16000))
+                    times.append(mm["elapsed_s"])
+                rtc_curve.append({"dur": sec, "rtc_gpu": round(float(np.mean(times)) / sec, 6)})
+
+        # ---- CPU 上的 RTC（论文的"CPU 也能实时"）----
+        rtc_cpu = None
+        if test_rows:
+            x0 = load_audio(os.path.join(ROOT, test_rows[0]["path"]), sr=16000)
+            dev = ad.device
+            ad.set_device("cpu")
+            try:
+                _out, m_cpu = ad.apply(x0)
+                rtc_cpu = round(m_cpu["rtc"], 6)
+            finally:
+                ad.set_device(dev)
+            print(f"[rtc] cpu={rtc_cpu} curve={rtc_curve}")
+
+        # ---- 噪声档位（论文 Table 4 的代理版）----
+        levels = [float(v) for v in args.levels.split(",")]
+        sweep = []
+        for lv in levels:
+            vals = []
+            for r in test_rows:
+                xx = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
+                xp, _m = ad.apply(xx, noise_level=lv)
+                s = _cos(emb.embed(xx.wav, 16000), emb.embed(xp.wav, 16000))
+                vals.append({"secs": s, "stoi": stoi_score(xx.wav, xp.wav, 16000),
+                             "snr": snr_db(xx.wav, xp.wav)})
+            sweep.append({
+                "noise_level": lv,
+                "secs": round(mean([v["secs"] for v in vals]), 4),
+                "reject_rate": round(mean([1.0 if v["secs"] < CONFIG.asv_threshold else 0.0 for v in vals]), 3),
+                "stoi": _clean(mean([v["stoi"] for v in vals])),
+                "snr_db": _clean(mean([v["snr"] for v in vals])),
+            })
+            print(f"[sweep] level={lv} secs={sweep[-1]['secs']} reject={sweep[-1]['reject_rate']} stoi={sweep[-1]['stoi']}")
+
+        run.metrics.update({
+            "manifest": os.path.basename(path),
+            "manifest_sha256": manifest_sha256(path),
+            "n": len(samples),
+            "seed_policy": "stable_v1",
+            "fingerprint": ad.fingerprint(),
+            "config_hash": CONFIG.hash(),
+            "device": ad.device,
+            "fit": fit_meta,
+            "metrics": {
+                "secs": round(mean([s["secs"] for s in samples]), 4),
+                "secs_in_domain": round(mean(in_domain), 4),
+                "spr_proxy": round(mean([1.0 if s["reject"] else 0.0 for s in samples]), 3),
+                "spr_proxy_in_domain": round(mean([1.0 if s < CONFIG.asv_threshold else 0.0 for s in in_domain]), 3),
+                "stoi": _clean(mean([s["stoi"] for s in samples])),
+                "snr_db": _clean(mean([s["snr_db"] for s in samples])),
+                "wer": round(mean([s["wer"] for s in samples]), 4),
+                "rtc_gpu": round(mean([s["rtc_gpu"] for s in samples]), 6),
+                "rtc_cpu": rtc_cpu,
+            },
+            "in_domain_secs": [round(float(s), 4) for s in in_domain],
+            "samples": samples,
+            "rtc_curve": rtc_curve,
+            "noise_sweep": sweep,
+        })
+
+    d = run.write()
+    print(f"\nrun -> {d}")
+    print(json.dumps(run.metrics["metrics"], ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

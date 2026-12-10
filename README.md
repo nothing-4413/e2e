@@ -1,25 +1,30 @@
-# E2E-VGuard 复现（a001）· 语音反克隆主动防御
+# 三篇语音反克隆 / 匿名化复现（a001 · a009 · a090）
 
 > 课程：语音识别与合成 · 大作业（开源三篇：**a001 / a009 / a090**）
-> 论文：**E2E-VGuard: Adversarial Prevention for Production LLM-based End-to-End Speech Synthesis**（NeurIPS 2025，[arXiv:2511.07099](https://arxiv.org/abs/2511.07099)）
-> 官方仓库：[wxzyd123/E2E-VGuard](https://github.com/wxzyd123/E2E-VGuard)（`third_party/` 下拉取，pin 到 `f303c1d`）
 > 本仓库：`https://github.com/nothing-4413/e2e`
 
-一句话：给一段语音加上**人耳几乎听不出**的对抗扰动，使得攻击者拿它去做"ASR 转写 + TTS 克隆"时，
-**音色被破坏（SIM↓）**、**发音被破坏（WER↑）**。本仓库只做**推理 + 评测 + 前端**，不做训练（课程要求）。
+三篇都是"**给音频做主动保护**"，但机制完全不同，所以指标口径不能共用：
+
+| | a001 E2E-VGuard | a009 Enkidu | a090（本文） |
+| --- | --- | --- | --- |
+| 做法 | 逐条对抗扰动（波形域 ℓ∞） | 通用频域扰动 UFP（STFT 域） | 重合成匿名化（ASR→GAN→TTS） |
+| 时效 | RTF≈79（不可实时） | **RTC≈1.5e-3（可实时）** | 慢（ASR+TTS 级联） |
+| 论文 | NeurIPS 2025，[arXiv:2511.07099](https://arxiv.org/abs/2511.07099) | ACM MM 2025，[arXiv:2507.12932](https://arxiv.org/abs/2507.12932) | Interspeech 2025（`meyer25_interspeech`） |
+| 状态 | ✅ 推理/评测/前端 | ✅ 推理/评测/前端 | ⚠️ 仅论文卡 + 可执行性核查 |
 
 ## 0. 三篇的落地状态
 
-仓库按"一份框架 + 三个插件"组织，**本篇（a001）已完成推理链路与评测**，另两篇按同一适配器接口预留：
-
 | slug | 论文 | 类型 | 能力集 | 状态 |
 | --- | --- | --- | --- | --- |
-| **a001** | E2E-VGuard（NeurIPS 2025） | 对抗扰动（音色+发音） | `protect` | ✅ 推理/评测/前端/加分项已跑通 |
-| a009 | Enkidu（ACM MM 2025） | 通用频域扰动 | `protect` | ⬜ 待接入（`src/plugins/a009/`） |
-| a090 | Voice Anonymization for Code-Switching（Interspeech 2025） | 重合成匿名化 | `protect` | ⬜ 待接入（`src/plugins/a090/`） |
+| **a001** | E2E-VGuard（NeurIPS 2025） | 逐条对抗扰动（音色+发音） | `protect` | ✅ 推理/评测/前端/加分项已跑通；SNR 19.19 dB 与作者样例差 0.03 dB |
+| **a009** | Enkidu（ACM MM 2025） | 通用频域扰动 UFP（实时） | `protect` | ✅ 推理/评测/前端已跑通；RTC 0.0015@60 s，域内 SECS 0.229 |
+| a090 | Code-Switching Voice Anonymization（Interspeech 2025） | 重合成匿名化 | `protect` | ⚠️ **未跑通**：SEAME/MIAMI 数据集需授权、半知情 ASV 需训练（`papers/a090/card.md` §7） |
 
-新增一篇只需实现 `src/plugins/<slug>/adapter.py` 的 `protect()/fingerprint()/describe()`，
-前端下拉框自动出现；`/api/*` 与 `results/runs/` 口径共用，不需要改后端。
+三篇都按 `src/plugins/<slug>/adapter.py` 接入，前端下拉框切换，后端 `/api/*` 共用一个入口：
+
+```bash
+python tasks.py serve        # 浏览器 http://127.0.0.1:8000，模型下拉框可选 a001 / a009
+```
 
 
 ---
@@ -114,10 +119,26 @@ make setup && make demo && make serve
 | Table 5 增广鲁棒性 | ⚠️ 部分 | 只做 ASR 侧的"保护存活率" |
 | Table 10/11 主观 MOS | ❌ | 无被试 |
 
+### 4.1 a009 Enkidu（详见 [`papers/a009/repro.md`](papers/a009/repro.md)）
+
+| 论文 | 能否复现 | 本组数值 |
+| --- | --- | --- |
+| Figure 3a **RTC**（GPU <0.0006 / CPU <0.001） | ✅ | 60 s 音频 GPU **0.00153**、CPU **0.0031**（每次调用约 79 ms 固定开销，短音频被常数支配） |
+| Table 2 **SPR**（ECAPA 100%） | ⚠️ 代理 | 域内（训练说话人）**60%** reject、SECS 0.229 < 阈值 0.2922；跨说话人 SECS 0.534 → 0% |
+| Table 4 噪声档位趋势 | ✅ | 0.1→1.0：SECS 0.764→0.250、STOI 0.958→0.654 |
+| STOI（0.71） | ✅ | **0.829**（noise 0.4） |
+| WER（0.00%） | ❌ | **29.2%**：Whisper base + 跨说话人 UFP（论文是 large-v3 + 同说话人） |
+
+### 4.2 a090（未跑）
+
+`papers/a090/card.md`：SEAME/MIAMI **需授权**、半知情 ASV **需训练**、仓库只有批量 kaldi 入口——
+本轮没有产出任何 a090 数字，不编造。
+
 ## 5. 命令表
 
 | 命令 | 作用 |
 | --- | --- |
+| `python tools/evaluate_a009.py --train 20 --test 4 --steps 40` | a009：训练 UFP + 评测（RTC/STOI/WER/SECS/档位扫描） |
 | `python tasks.py setup` | 装依赖 + 建 `checkpoints` junction + 拉权重 |
 | `python tasks.py pull-weights` | 只拉权重并校验 sha256 |
 | `python tasks.py demo` | 单条冒烟（保护 + 指标 + ASR 前后转写） |

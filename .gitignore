@@ -5,11 +5,12 @@ tools/bin/
 checkpoints/
 data/audio/
 results/web/
+results/demo/
 
-# 上游官方仓库：用 `python tasks.py upstream` 拉取并 pin 到固定 commit（不进本仓库）
-third_party/E2E-VGuard/
+# 上游官方仓库：`python tasks.py upstream` 按固定 commit 拉取（不进本仓库）
+third_party/
 
-# ---- 结果：只保留 baseline 与 README，runs 不入库（agent.md §8）----
+# ---- 结果：只保留 baseline 与 cases，runs 不入库（agent.md §8）----
 results/runs/
 
 # ---- Python ----
@@ -23,8 +24,6 @@ __pycache__/
 # ---- 本机/临时 ----
 .env
 *.log
-!tools/bootstrap.log
+*.err
 Thumbs.db
 desktop.ini
-results/demo/
-*.err

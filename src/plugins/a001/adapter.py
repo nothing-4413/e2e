@@ -135,6 +135,9 @@ class A001Adapter:
         """对一段音频做保护。返回 (受保护音频, 元信息)。"""
         self.load()
         timbre_mode = timbre_mode or self.cfg.timbre_mode
+        # 迭代数是构造时传进上游类的：改了 config 必须同步到实例，否则前端设 epochs 无效
+        if self._defender is not None and getattr(self._defender, "max_items", None) != self.cfg.epochs:
+            self._defender.max_items = self.cfg.epochs
         seed = seed_everything(self.cfg.seed, tag, str(len(audio.wav)))
 
         t0 = time.time()

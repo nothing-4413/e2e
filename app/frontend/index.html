@@ -59,7 +59,10 @@
     <h2>① 选择模型并上传语音 <span>支持 wav / mp3 / m4a / flac，自动转 24 kHz 单声道</span></h2>
     <div class="row">
       <label>模型</label>
-      <select id="model"><option value="a001">a001 · E2E-VGuard（保护/扰动）</option></select>
+      <select id="model">
+        <option value="a001">a001 · E2E-VGuard（逐条对抗扰动，慢）</option>
+        <option value="a009">a009 · Enkidu（通用频域扰动，实时）</option>
+      </select>
       <label>音色模式</label>
       <select id="timbre">
         <option value="untargeted">untargeted（远离本人音色）</option>
@@ -170,6 +173,7 @@ $('btnProtect').onclick = async () => {
   if (!f) { alert('请先选择音频文件'); return; }
   const fd = new FormData();
   fd.append('file', f);
+  fd.append('slug', $('model').value);
   fd.append('timbre_mode', $('timbre').value);
   fd.append('epochs', $('epochs').value);
   fd.append('chunk', $('chunk').value);
@@ -184,9 +188,9 @@ $('btnProtect').onclick = async () => {
     $('mPesq').textContent = r.metrics.pesq?.toFixed(3) ?? '—';
     $('mStoi').textContent = r.metrics.stoi?.toFixed(3) ?? '—';
     $('mTime').textContent = r.metrics.elapsed_s ?? '—';
-    $('mRtf').textContent = r.metrics.rtf ?? '—';
+    $('mRtf').textContent = r.rtc ? ('RTC ' + r.rtc) : (r.metrics.rtf ?? '—');
     $('mSnr').className = 'v ' + (r.metrics.snr_db > 15 ? 'ok' : 'warn');
-    $('tTarget').textContent = r.target_text || '—';
+    $('tTarget').textContent = r.target_text || (r.slug === 'a009' ? '（a009 不设目标文本：它的目标是破坏声纹，不改语义）' : '—');
     if (r.transcript) {
       $('tBefore').textContent = r.transcript.before || '—';
       $('tAfter').textContent = r.transcript.after || '—';

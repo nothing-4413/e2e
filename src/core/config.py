@@ -99,6 +99,16 @@ class Config:
     mp3_bitrates: tuple = (128, 64, 32)
     resample_rates: tuple = (16000, 8000)
 
+    # ---- a009 Enkidu（论文 §5.1：noise_level=0.4、frame_length=120）----
+    enkidu_steps: int = 40
+    enkidu_alpha: float = 0.1
+    enkidu_mask_ratio: float = 0.3
+    enkidu_frame_length: int = 120
+    enkidu_noise_level: float = 0.4
+    enkidu_noise_smooth: bool = True
+    enkidu_train_samples: int = 20
+    asv_threshold: float = 0.2922   # 论文 Table 3：ECAPA-TDNN 的 EER 阈值
+
     def epsilon(self) -> float:
         return self.epsilon_raw / 255.0
 

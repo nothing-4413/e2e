@@ -23,16 +23,16 @@ class Adapter:
 | slug | 论文 | 状态 | 适配器 |
 | --- | --- | --- | --- |
 | a001 | E2E-VGuard（NeurIPS 2025） | ✅ 已完成 | `src/plugins/a001/adapter.py` |
-| a009 | Enkidu（ACM MM 2025，通用频域扰动） | ⬜ 未接入 | 待写 |
-| a090 | Voice Anonymization for Code-Switching（Interspeech 2025） | ⬜ 未接入 | 待写 |
+| a009 | Enkidu（ACM MM 2025，通用频域扰动） | ✅ 已完成（UFP 训练+实时叠加+评测） | `src/plugins/a009/adapter.py` |
+| a090 | Voice Anonymization for Code-Switching（Interspeech 2025） | ⚠️ 仅论文卡（数据/ASV 阻塞） | 未实现 |
 
 ## 接入一篇的最短路径
 
 1. 拉官方仓库到 `third_party/<name>`（照抄 `tasks.py` 里的 `upstream` 目标，换 URL 与 commit）；
 2. 权重放 `checkpoints/<name>/`，在 `tools/download_weights.py` 的 `FILES` 表里加一行；
 3. 写 `adapter.py`（照抄 a001 的骨架，换 `protect()` 实现）；
-4. 在 `app/backend/main.py` 的 `/api/models` 里注册（当前只有 a001，注册表化是 next TODO）；
-5. `python tasks.py eval --exp paper_table` 出 run，再写 `papers/<slug>/repro.md`。
+4. 在 `app/backend/main.py` 的 `ADAPTERS` 注册表里加一行（`/api/models` 与前端下拉框自动出现）；
+5. `python tools/evaluate.py --exp paper_table`（a001）或 `python tools/evaluate_a009.py`（a009）出 run，再写 `papers/<slug>/repro.md`。
 
 ## 注意
 

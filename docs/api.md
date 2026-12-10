@@ -6,13 +6,15 @@
 
 | 方法 | 路径 | 入参 | 出参 |
 | --- | --- | --- | --- |
-| GET | `/health` | — | `{status, device, models:[{slug,fingerprint}], git_sha, error, uptime_s}` |
-| GET | `/api/models` | — | `[{slug,title,supports,sample_rate,fingerprint,device,epochs,epsilon}]` |
+| GET | `/health` | — | `{status, device, models:[{slug,fingerprint,ready}], git_sha, error, uptime_s}` |
+| GET | `/api/models` | — | `[{slug,title,supports,sample_rate,fingerprint,device,ready,...}]`（a001 多 `epochs/epsilon`，a009 多 `noise_level/ufp_ready`） |
 | GET | `/api/attacks` | — | `[{kind,desc}]`（14 种信道/攻击） |
-| POST | `/api/protect` | form: `file`, `timbre_mode`, `epochs`, `chunk` | `{id, original_url, protected_url, metrics{snr_db,pesq,stoi,elapsed_s,rtf}, duration_s, sample_rate, target_text, transcript{before,after}}` |
+| POST | `/api/protect` | form: **`slug`**, `file`, `timbre_mode`(a001), `epochs`(a001), `chunk`(a001), `noise_level`(a009) | `{id, slug, original_url, protected_url, metrics{snr_db,pesq,stoi,elapsed_s,rtf}, rtc, duration_s, sample_rate, target_text, transcript{before,after}}` |
 | POST | `/api/attack` | form: `file`, `kind` | `{url, kind, duration_s, sample_rate}` |
-| POST | `/api/transcribe` | form: `file`, `engine=target\|whisper` | `{engine, text}` |
-| POST | `/api/metrics` | form: `clean`, `watermarked` | `{snr_db,pesq,stoi}` |
+| POST | `/api/transcribe` | form: `file`, `engine`, `slug` | `{engine, slug, text}` |
+| POST | `/api/metrics` | form: `clean`, `watermarked`, `slug` | `{snr_db,pesq,stoi}` |
+
+**采样率**：每个插件自己决定——a001 = 24 kHz、a009 = 16 kHz；后端在入口处按 `adapter.sample_rate` 重采样，指标也在同一采样率上算。
 
 ## 示例
 
