@@ -5,10 +5,10 @@ import argparse
 import os
 import sys
 
-from src.core.io import load_audio, manifest_sha256, sha256_file, write_manifest
-
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+from src.core.io import load_audio, manifest_sha256, sha256_file, write_manifest  # noqa: E402
 
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".ogg"}
 
@@ -30,11 +30,12 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
-    files = sorted(
-        os.path.join(args.src, f)
-        for f in os.listdir(args.src)
-        if os.path.splitext(f)[1].lower() in AUDIO_EXT
-    )
+    files = []
+    for dirpath, _dirnames, filenames in os.walk(args.src):
+        for f in filenames:
+            if os.path.splitext(f)[1].lower() in AUDIO_EXT:
+                files.append(os.path.join(dirpath, f))
+    files.sort()
     if args.limit:
         files = files[: args.limit]
     if not files:

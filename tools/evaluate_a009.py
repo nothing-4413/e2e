@@ -58,6 +58,7 @@ def main() -> int:
 
     CONFIG.device = args.device
     CONFIG.enkidu_steps = args.steps
+    CONFIG.enkidu_train_samples = args.train  # UFP 缓存名要按训练条数区分，否则会误用别的缓存
 
     path = os.path.join(ROOT, "data", "manifests", f"{args.manifest}.jsonl")
     rows = read_manifest(path)
