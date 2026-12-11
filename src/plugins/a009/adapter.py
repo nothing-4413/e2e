@@ -57,7 +57,8 @@ class A009Adapter:
         from src.core.metrics import SpeakerEmbedder  # noqa: PLC0415
 
         # 复用 a001 也用的 ECAPA 单例（speechbrain 的 symlink 问题已在 metrics 里处理）
-        self.model = SpeakerEmbedder.get(device=self.device, savedir=os.path.join(self.cfg.root, "checkpoints", "ecapa")).model
+        self.embedder = SpeakerEmbedder.get(device=self.device, savedir=os.path.join(self.cfg.root, "checkpoints", "ecapa"))
+        self.model = self.embedder.model
         self.enkidu = Enkidu(
             model=self.model,
             steps=self.cfg.enkidu_steps,
@@ -94,6 +95,8 @@ class A009Adapter:
         self.enkidu.device = device
         self.enkidu.window = self.enkidu.window.to(device)
         self.enkidu.model.to(device)
+        if getattr(self, "embedder", None) is not None:
+            self.embedder.device = device  # 单例，必须同步，否则 CPU/GPU 混用
         if self.noise is not None:
             self.noise = (self.noise[0].to(device), self.noise[1].to(device))
         self.device = device
@@ -133,11 +136,17 @@ class A009Adapter:
         return self.fit_meta
 
     # ------------------------------------------------------------ UFP 缓存
+    def _ufp_name(self) -> str:
+        return (f"ufp_s{self.cfg.enkidu_steps}_L{self.cfg.enkidu_frame_length}"
+                f"_n{self.cfg.enkidu_train_samples}.npz")
+
     def ufp_path(self) -> str:
-        d = os.path.join(self.cfg.cache, "a009")
-        return os.path.join(
-            d, f"ufp_s{self.cfg.enkidu_steps}_L{self.cfg.enkidu_frame_length}_n{self.cfg.enkidu_train_samples}.npz"
-        )
+        """写入位置（.cache 是可写卷；checkpoints 随权重交付、只读）。"""
+        return os.path.join(self.cfg.cache, "a009", self._ufp_name())
+
+    def ufp_shipped_path(self) -> str:
+        """随权重一起交付的位置（文档/部署脚本都写的是 checkpoints/a009）。"""
+        return os.path.join(self.cfg.checkpoints, "a009", self._ufp_name())
 
     def save_ufp(self) -> str | None:
         if self.noise is None:
@@ -148,9 +157,9 @@ class A009Adapter:
         return p
 
     def load_ufp(self) -> bool:
-        """有缓存就直接用（部署时不必每次重训）。"""
-        p = self.ufp_path()
-        if not os.path.exists(p):
+        """有缓存就直接用（部署时不必每次重训）。先认交付位 checkpoints/a009，再认 .cache。"""
+        p = next((q for q in (self.ufp_shipped_path(), self.ufp_path()) if os.path.exists(q)), None)
+        if p is None:
             return False
         import torch
 
@@ -161,7 +170,62 @@ class A009Adapter:
         self.fit_meta = {"loaded_from": p}
         return True
 
+    def warmup(self) -> None:
+        """跑一次空音频把 cuFFT/cuDNN 的首次开销排除在 RTC 统计之外。
+
+        实测 5.6 s 音频首次 apply 是 143 ms，第 2 次起 0.4 ms——首次是 CUDA 上下文/plan
+        初始化，不预热会把 RTC 高估 300 倍。
+        """
+        import numpy as np
+
+        if self.noise is None:
+            return
+        self.apply(Audio(wav=np.zeros(16000, dtype=np.float32), sr=self.sample_rate))
+
     # ------------------------------------------------------------ 逐条叠加
+    def _add_noise_full(self, wave, real, imag, level: float, smooth: bool):
+        """与上游 add_noise 同式，但把尾部余数帧也覆盖（论文 Eq.10 的 mod 平铺）。
+
+        上游 `patch_num = frames // 120` 会漏掉 (frames mod 120) 帧；一段 5.6 s 音频
+        就有 1.8 s 与原始逐比特相同，等于那段完全没被保护。
+        """
+        import torch
+
+        e = self.enkidu
+        dev = self.device
+        stft = torch.stft(
+            input=wave.reshape(-1),
+            n_fft=e.n_fft,
+            hop_length=e.hop_length,
+            win_length=e.win_length,
+            return_complex=True,
+            window=e.window.to(dev),
+        ).unsqueeze(0)
+        r, i = stft.real.clone(), stft.imag.clone()
+        frames = stft.shape[-1]
+        length = e.frame_length
+        full, rem = divmod(frames, length)
+        for idx in range(full):
+            r[:, :, idx * length:(idx + 1) * length] += real * level
+            i[:, :, idx * length:(idx + 1) * length] += imag * level
+        if rem:
+            r[:, :, full * length:] += real[:, :, :rem] * level
+            i[:, :, full * length:] += imag[:, :, :rem] * level
+        spec = torch.complex(r, i)
+        if smooth:
+            from core.enkidu import WienerFilter
+
+            spec = WienerFilter()(spec)
+        out = torch.istft(
+            spec,
+            n_fft=e.n_fft,
+            hop_length=e.hop_length,
+            win_length=e.win_length,
+            window=e.window.to(dev),
+            length=wave.numel(),
+        )
+        return out.reshape(1, -1).clamp(-1.0, 1.0)
+
     def apply(self, audio: Audio, noise_level: float | None = None,
               noise_smooth: bool | None = None) -> tuple[Audio, dict]:
         """把已训练好的 UFP 叠加到任意长度音频上（实时路径）。"""
@@ -174,15 +238,22 @@ class A009Adapter:
         wave = torch.from_numpy(a16.wav).float().reshape(1, -1)
         lvl = self.cfg.enkidu_noise_level if noise_level is None else noise_level
         smooth = self.cfg.enkidu_noise_smooth if noise_smooth is None else noise_smooth
-        old_level = self.enkidu.noise_level
-        self.enkidu.noise_level = lvl
-        try:
-            t0 = time.time()
+        use_cuda = str(self.device).startswith("cuda") and torch.cuda.is_available()
+
+        def _sync() -> None:
+            if use_cuda:
+                torch.cuda.synchronize()
+
+        # GPU 上是异步 kernel：不同步的话计时只量到"发射"，不是墙钟
+        _sync()
+        t0 = time.perf_counter()
+        if self.cfg.enkidu_full_coverage:
+            out = self._add_noise_full(wave.to(self.device), self.noise[0], self.noise[1], lvl, smooth)
+        else:
             out = self.enkidu.add_noise(wave.to(self.device), self.noise[0], self.noise[1],
                                         mask_ratio=0.0, random_offset=False, noise_smooth=smooth)
-            elapsed = time.time() - t0
-        finally:
-            self.enkidu.noise_level = old_level
+        _sync()
+        elapsed = time.perf_counter() - t0
         wav = out.detach().cpu().numpy().reshape(-1)
         n = min(len(wav), len(a16.wav))
         from src.core.metrics import snr_db
@@ -195,6 +266,7 @@ class A009Adapter:
             "snr_db": snr_db(a16.wav[:n], wav[:n]),
             "noise_level": lvl,
             "noise_smooth": smooth,
+            "full_coverage": bool(self.cfg.enkidu_full_coverage),
         }
         return Audio(wav=wav.astype(np.float32), sr=self.sample_rate), meta
 

@@ -62,8 +62,16 @@ def main() -> int:
 
     path = os.path.join(ROOT, "data", "manifests", f"{args.manifest}.jsonl")
     rows = read_manifest(path)
-    train_rows, test_rows = rows[: args.train], rows[args.train: args.train + args.test]
-    print(f"manifest n={len(rows)} train={len(train_rows)} test={len(test_rows)} steps={args.steps}")
+    # 论文口径（a009 §5.1）：单个说话人的 70 条训 UFP / 30 条测，manifest 里已标好 split。
+    # 老 manifest（全 test、无划分）退回"前 train 条训、后 test 条测"的旧行为。
+    if any(r.get("split") in ("train", "test") for r in rows):
+        train_rows = [r for r in rows if r.get("split") == "train"][: args.train]
+        test_rows = [r for r in rows if r.get("split") == "test"][: args.test]
+    else:
+        train_rows, test_rows = rows[: args.train], rows[args.train: args.train + args.test]
+    spks = sorted({r.get("spk", "?") for r in rows})
+    print(f"manifest n={len(rows)} spk={spks[:4]}{'…' if len(spks) > 4 else ''} "
+          f"train={len(train_rows)} test={len(test_rows)} steps={args.steps}")
 
     run = Run(ROOT, "a009", "paper_table", args.tag)
     with tee_stdout(run):
@@ -84,6 +92,7 @@ def main() -> int:
         else:
             fit_meta = ad.fit(train_audios, tag=f"n{args.train}s{args.steps}")
             print(f"[fit] {fit_meta}")
+        ad.warmup()  # 首次 CUDA 调用 143 ms，不预热 RTC 会高估 300 倍
 
         # ---- 域内（训练集）声纹漂移：论文的"用户特定 UFP"设定 ----
         in_domain = []

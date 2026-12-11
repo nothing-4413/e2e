@@ -118,6 +118,10 @@ class Config:
     enkidu_noise_level: float = 0.4
     enkidu_noise_smooth: bool = True
     enkidu_train_samples: int = 20
+    # 上游 add_noise 只覆盖 floor(T/120)*120 帧，尾部 (T mod 120)*32 ms 与原始逐比特相同
+    # （5.6 s 样本漏 1.8 s）。论文 Eq.10 是 δ[:, m mod L_u] 全覆盖 → 默认补齐尾部。
+    # 置 False 可回到"与上游逐行等价"的行为（报告里要写明是哪种）。
+    enkidu_full_coverage: bool = True
     asv_threshold: float = 0.2922   # 论文 Table 3：ECAPA-TDNN 的 EER 阈值
 
     def epsilon(self) -> float:
