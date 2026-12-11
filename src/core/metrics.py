@@ -25,26 +25,27 @@ def snr_db(clean: np.ndarray, other: np.ndarray) -> float:
     return float(10.0 * np.log10(sp / np_))
 
 
-def pesq_score(clean: np.ndarray, other: np.ndarray, sr: int = 16000, mode: str = "wb") -> float:
-    """优先用官方 `pesq` 包（需要 C 编译器）；没有则退到 torchmetrics 的纯 torch 实现。
+_PESQ_WARNED = False
 
-    两者都是 ITU-T P.862 的参考实现，数值差异在 1e-3 量级（见 repro.md D015）。
+
+def pesq_score(clean: np.ndarray, other: np.ndarray, sr: int = 16000, mode: str = "wb") -> float:
+    """ITU-T P.862（WB，16 kHz）。缺 `pesq` 时返回 nan，并在 stderr 提示一次。
+
+    注意：PyPI 的 `pesq` **只有 sdist**（无 wheel），Windows 需要 MSVC 才能编译；
+    `torchmetrics` 的 PESQ 只是 `import pesq` 的包装，不是替代实现——所以这里
+    不再做"torchmetrics 兜底"（那只会把 ImportError 变成静默 nan，见 D015）。
+    真正可行的路径是 Linux 容器 / WSL / conda 里 `pip install pesq`。
     """
+    global _PESQ_WARNED
     n = min(len(clean), len(other))
     try:
         from pesq import pesq
 
         return float(pesq(sr, clean[:n].astype(np.float64), other[:n].astype(np.float64), mode))
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        import torch
-        from torchmetrics.functional.audio.pesq import perceptual_evaluation_speech_quality
-
-        c = torch.from_numpy(clean[:n].astype(np.float32)).unsqueeze(0)
-        o = torch.from_numpy(other[:n].astype(np.float32)).unsqueeze(0)
-        return float(perceptual_evaluation_speech_quality(c, o, sr, mode=mode))
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        if not _PESQ_WARNED:
+            print(f"[metrics] PESQ 不可用（{type(e).__name__}: {e}）；指标将记 null")
+            _PESQ_WARNED = True
         return float("nan")
 
 

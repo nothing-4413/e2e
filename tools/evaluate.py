@@ -43,6 +43,7 @@ from src.core.metrics import (  # noqa: E402
     wer_percent,
 )
 from src.core.runner import Run, env_fingerprint, tee_stdout  # noqa: E402
+from src.core.seeds import stable_seed  # noqa: E402
 from src.plugins.a001.adapter import A001Adapter  # noqa: E402
 
 
@@ -51,6 +52,23 @@ def _load_manifest(name_or_path: str) -> tuple[list[dict], str]:
     if not os.path.exists(path):
         path = os.path.join(ROOT, "data", "manifests", f"{name_or_path}.jsonl")
     return read_manifest(path), path
+
+
+def _verify_manifest(rows: list[dict]) -> list[str]:
+    """核对 manifest 里的 sha256 与实际文件（§5.2：manifest 是评测集的唯一事实源）。
+
+    只记录不通过的条目；文件缺失或 hash 不符都算失败，评测直接退出。
+    """
+    from src.core.io import sha256_file
+
+    bad = []
+    for r in rows:
+        p = os.path.join(ROOT, r["path"]) if not os.path.isabs(r["path"]) else r["path"]
+        if not os.path.exists(p):
+            bad.append(f"{r['path']}: missing")
+        elif sha256_file(p) != r["sha256"]:
+            bad.append(f"{r['path']}: sha256 mismatch")
+    return bad
 
 
 def _prepare(path: str):
@@ -75,7 +93,8 @@ def _clean(v):
         f = float(v)
     except (TypeError, ValueError):
         return v
-    return None if np.isnan(f) else round(f, 4)
+    # inf 写进 JSON 会变成非法的 Infinity（严格解析器/前端 JSON.parse 直接失败）
+    return None if not np.isfinite(f) else round(f, 4)
 
 
 def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
@@ -147,7 +166,9 @@ def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None
         sigs, texts = [], []
         for i, row in enumerate(rows):
             audio = _prepare(row["path"])
-            adv, _meta = adapter.protect(audio, tag=f"abl_{variant}_{i}")
+            # 消融对照必须"只改损失项"：种子若带 variant 名，4 个变体的初始 δ 和
+            # 随机目标文本都不同，差异会和消融效应混在一起（种子方差 ≈ ±3 dB）。
+            adv, _meta = adapter.protect(audio, tag=f"abl_{i}")
             sigs.append(_signal_metrics(audio, adv))
             texts.append((adapter.transcribe(audio, engine="target"),
                           adapter.transcribe(adv, engine="target")))
@@ -175,18 +196,23 @@ def exp_matrix(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
         "resample_8k", "noise_20db", "lpf_6k4", "speed_1.05", "crop_3s",
     ]
     per_kind = {k: [] for k in kinds}
+    msha = manifest_sha256(manifest_path)
     for i, row in enumerate(rows):
         audio = _prepare(row["path"])
         adv, meta = adapter.protect_long(audio, tag=f"mx_{i}")
         ref = adapter.transcribe(audio, engine="target")
         target = meta.get("target_text") or ""
         for kind in kinds:
-            attacked = atk.apply_attack(adv, kind)
+            # 噪声种子走 stable_seed（§5.3），否则所有样本共用同一条噪声
+            seed = stable_seed("attack", msha, str(i), kind)
+            attacked = resample(atk.apply_attack(adv, kind, seed=seed), audio.sr)
             got = adapter.transcribe(attacked, engine="target")
+            same_len = len(attacked.wav) == len(adv.wav)
             per_kind[kind].append({
                 "wer_vs_orig": wer(ref, got),
                 "wer_vs_target": wer(target, got),
-                "snr_db": snr_db(audio.wav, attacked.wav),
+                # 改长度的攻击（speed/crop）下波形 SNR 没有意义，记 null 而不是负值
+                "snr_db": snr_db(adv.wav, attacked.wav) if same_len else None,
             })
         print(f"[matrix] sample {i + 1}/{len(rows)} protected, {len(kinds)} attacks applied")
 
@@ -231,6 +257,10 @@ def main() -> int:
     rows, manifest_path = _load_manifest(args.manifest)
     if args.limit:
         rows = rows[: args.limit]
+    bad = _verify_manifest(rows)
+    if bad:
+        print("manifest 校验失败：\n  " + "\n  ".join(bad[:10]))
+        return 2
     print(f"manifest={manifest_path} n={len(rows)} exp={args.exp} device={CONFIG.resolve_device()}")
 
     run = Run(ROOT, "a001", args.exp, args.tag)
