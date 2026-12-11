@@ -102,9 +102,10 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
     samples = []
     os.makedirs(os.path.join(run.dir, "audio"), exist_ok=True)
     for i, row in enumerate(rows):
+        idx = i + args.skip  # 断点续跑时保持原始序号
         t0 = time.time()
         audio = _prepare(row["path"])
-        adv, meta = adapter.protect_long(audio, tag=f"{row['sha256'][:8]}_{i}")
+        adv, meta = adapter.protect_long(audio, tag=f"{row['sha256'][:8]}_{idx}")
         sig = _signal_metrics(audio, adv)
 
         asr_before = adapter.transcribe(audio, engine="target")
@@ -115,7 +116,7 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
         target = meta.get("target_text") or ""
         c16, a16 = resample(audio, CONFIG.metric_sr), resample(adv, CONFIG.metric_sr)
         rec = {
-            "id": i,
+            "id": idx,
             "path": row["path"],
             "dur": round(audio.duration, 3),
             **{k: _clean(v) for k, v in sig.items()},
@@ -133,9 +134,12 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
             "protect_elapsed_s": round(meta.get("elapsed_s", 0.0), 1),
         }
         samples.append(rec)
-        print(f"[{i + 1}/{len(rows)}] {row['path']} SNR={rec['snr_db']} PESQ={rec['pesq']} "
+        print(f"[{idx + 1}/{len(rows) + args.skip}] {row['path']} SNR={rec['snr_db']} PESQ={rec['pesq']} "
               f"STOI={rec['stoi']} WER(asr)={rec['asr_wer']} t={rec['elapsed_s']}s")
-        save_audio(os.path.join(run.dir, "audio", f"{i:02d}_protected.wav"), adv)
+        save_audio(os.path.join(run.dir, "audio", f"{idx:02d}_protected.wav"), adv)
+        # 每样本落一次盘：以前只在 run 末尾写 metrics.json，崩在第 19 条会丢掉前 18 条
+        run.metrics["samples"] = samples
+        run.write()
         # 长音频的反传图会把 8 GB 显存推到 7.7 GB、随后掉速 4-8 倍；每个样本后回收
         if CONFIG.resolve_device() == "cuda":
             import torch
@@ -245,6 +249,7 @@ def main() -> int:
     ap.add_argument("--exp", required=True, choices=list(EXPS))
     ap.add_argument("--manifest", default="libritts_subset")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--skip", type=int, default=0, help="跳过前 N 条（断点续跑用，采样是确定性的）")
     ap.add_argument("--device", default=CONFIG.device)
     ap.add_argument("--epochs", type=int, default=CONFIG.epochs)
     ap.add_argument("--chunk", type=float, default=CONFIG.chunk_seconds)
@@ -260,6 +265,8 @@ def main() -> int:
     CONFIG.timbre_mode = args.timbre_mode
 
     rows, manifest_path = _load_manifest(args.manifest)
+    if args.skip:
+        rows = rows[args.skip:]
     if args.limit:
         rows = rows[: args.limit]
     bad = _verify_manifest(rows)
@@ -280,6 +287,7 @@ def main() -> int:
             "manifest": os.path.basename(manifest_path),
             "manifest_sha256": manifest_sha256(manifest_path),
             "n": len(rows),
+            "skip": args.skip,
             "seed_policy": "stable_v1",
             "fingerprint": adapter.fingerprint(),
             "config_hash": CONFIG.hash(),
