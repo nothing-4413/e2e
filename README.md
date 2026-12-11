@@ -123,7 +123,7 @@ make setup && make demo && make serve
 | Table 1 的 **PESQ**（1.949 / 2.324） | ❌ | 官方 `pesq` 是 C 扩展，本机无 MSVC Build Tools；改用 STOI 作为可感知性佐证（D015） |
 | Table 4 消融的 SNR | ✅ | 同上 |
 | Table 1 的 WER / SIM 六列 | ❌ | 需微调 6 个 TTS（课程明确"无需训练"） |
-| Table 2 零样本 7 模型 | ⚠️ 部分 | 本地只跑得动零样本单列 |
+| Table 2 零样本 7 模型 | ⚠️ 1/7 列 | `tools/clone_tts.py`：把受保护音频当参考，用 IMS-Toucan 克隆；实测 SIM(原音,克隆)=0.20、WER=0.0（单条样例）。GSV/StyleTTS2 的克隆后端留了接口 |
 | Table 5 增广鲁棒性 | ⚠️ 部分 | 只做 ASR 侧的"保护存活率" |
 | Table 10/11 主观 MOS | ❌ | 无被试 |
 
@@ -162,6 +162,9 @@ make setup && make demo && make serve
 | `python tools/evaluate_a009.py --manifest librispeech_train100_spk4014_n100 --train 70 --test 30 --steps 40` | a009：训练 UFP + 评测（RTC/STOI/WER/SECS/档位扫描），单说话人 70/30 |
 | `python tools/a090_smoke.py --input x.wav --out y.wav` | a090：单条 wav 匿名化（CPU，约 1–2 分钟） |
 | `python tools/recover_run.py --run results/runs/<dir> --manifest <name>` | 从崩溃 run 的 `stdout.log` 抢救逐样本指标 |
+| `python tools/clone_tts.py --orig x.wav --protected x_protected.wav` | Table 2 协议：用受保护音频零样本克隆，量 WER/SIM |
+| `python tools/check_env.py` | 环境自检（torch/cuda/ffmpeg/PESQ/espeak/数据/权重） |
+| `python tools/fetch_arctic.py` | 下 CMU ARCTIC 6 个说话人（Figure 4a 用） |
 | `python tools/build_split.py --src data/src/LibriTTS/test-clean --min-dur 4 --max-dur 8 --stride 60 --n 20 --out libritts_4to8s_n20` | 按论文口径造 manifest |
 | `python tasks.py setup` | 装依赖 + 建 `checkpoints` junction + 拉权重 |
 | `python tasks.py pull-weights` | 只拉权重并校验 sha256 |
