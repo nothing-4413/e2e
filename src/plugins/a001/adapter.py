@@ -93,6 +93,13 @@ class A001Adapter:
         from src.plugins.a001.compat import import_upstream
 
         self.device = device or self.cfg.resolve_device()
+        # VITS 的 16 层 speaker-conditioning 在官方 ckpt 里缺失、会被随机初始化
+        # （E2E_VGuard.py:53-56 用 LibriTTS_VITS.json 构造，pretrained_ljs 是单说话人）。
+        # 它们在构造期就抽了随机数，所以**必须在构造前播种**，否则同一音频两次运行的
+        # 特征损失都不同（实测嵌入余弦 0.14），"同命令同结果"不成立。
+        import torch
+
+        torch.manual_seed(self.cfg.seed)
         E2E_VGuard = import_upstream(self.cfg.upstream, self.device)
         cwd = os.getcwd()
         try:
@@ -135,6 +142,11 @@ class A001Adapter:
         """对一段音频做保护。返回 (受保护音频, 元信息)。"""
         self.load()
         timbre_mode = timbre_mode or self.cfg.timbre_mode
+        # 官方 protect.py 是"一条音频一个进程"，等价于每条样本都从 lr=max_lr、last_ls=[]
+        # 重新开始；本适配器复用同一个 defender 连跑整批，不重置就会把上一条的
+        # 学习率衰减状态带进下一条（E2E_VGuard.py:78-84, 536-542）。
+        if hasattr(self._defender, "initialize"):
+            self._defender.initialize()
         # 迭代数是构造时传进上游类的：改了 config 必须同步到实例，否则前端设 epochs 无效
         if self._defender is not None and getattr(self._defender, "max_items", None) != self.cfg.epochs:
             self._defender.max_items = self.cfg.epochs
@@ -147,7 +159,10 @@ class A001Adapter:
             cwd = os.getcwd()
             try:
                 os.chdir(self.cfg.upstream)  # 上游用相对路径读 checkpoints
-                if target_text is None and self.cfg.target_text_policy == "random_slice":
+                if target_text is None and self.cfg.target_text_policy == "random_slice" \
+                        and timbre_mode != "targeted":
+                    # targeted 模式必须让上游自己走 439-449 行：它要先选目标说话人、
+                    # 再用目标说话人的转写当 y_t；这里预生成会把那条分支短路掉。
                     # 与上游 E2E_VGuard.py:438-445 完全相同的策略，只是把随机截取显式化，
                     # 以便把 target_text 写进 metrics.json（D004）。
                     import random
@@ -197,10 +212,12 @@ class A001Adapter:
         win = int(chunk_s * audio.sr)
         hop = win  # 不重叠：重叠会让同一段被两次扰动，破坏 l∞ 约束
         pieces, metas = [], []
+        tail_s = 0.0
         for i, start in enumerate(range(0, len(audio.wav), hop)):
             seg = Audio(wav=audio.wav[start:start + win].copy(), sr=audio.sr)
             if seg.duration < 0.5:  # 尾巴太短，直接保留原样
                 pieces.append(seg.wav)
+                tail_s += seg.duration
                 continue
             adv, m = self.protect(seg, tag=f"chunk{i}", **kw)
             pieces.append(adv.wav)
@@ -213,6 +230,7 @@ class A001Adapter:
             "chunked": True,
             "chunk_s": chunk_s,
             "n_chunks": len(metas),
+            "unprotected_tail_s": round(tail_s, 3),
             "snr_db": snr_db(audio.wav, wav),
             "duration_s": audio.duration,
             "elapsed_s": sum(m["elapsed_s"] for m in metas),
