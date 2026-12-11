@@ -287,9 +287,16 @@ class A009Adapter:
         if not hasattr(self, "_whisper") or self._whisper is None:
             from src.plugins.a001.adapter import _ensure_whisper_weights
 
-            root = os.path.join(self.cfg.cache, "whisper")
-            _ensure_whisper_weights(self.cfg.whisper_model, root)
-            self._whisper = whisper.load_model(self.cfg.whisper_model, device=self.device, download_root=root)
+            name = self.cfg.enkidu_whisper or self.cfg.whisper_model
+            # checkpoints/whisper 是"随权重交付"的位置（large-v3 2.9 GB 已在那里）；
+            # 只有缺文件时才走 .cache 的自下载（会校验 sha256）
+            shipped = os.path.join(self.cfg.checkpoints, "whisper")
+            if os.path.exists(os.path.join(shipped, f"{name}.pt")):
+                root = shipped
+            else:
+                root = os.path.join(self.cfg.cache, "whisper")
+                _ensure_whisper_weights(name, root)
+            self._whisper = whisper.load_model(name, device=self.device, download_root=root)
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "x.wav")
             save_audio(p, audio)

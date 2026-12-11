@@ -107,6 +107,19 @@ ITEMS = {
     "toucan_gan": ("embedding_gan.pt（1.3 MB）",
                    f"{HF}/Flux9665/ToucanTTS/resolve/main/embedding_gan.pt",
                    os.path.join(CKPT, "a090", "embedding_gan.pt"), "weights", False),
+    # ---- XTTS-v2（a001 Table 2 的零样本单列；HF 单连接只有 ~0.6 MB/s，必须分片）----
+    "xtts_model": ("XTTS-v2 model.pth（1.87 GB）",
+                   f"{HF}/coqui/XTTS-v2/resolve/main/model.pth",
+                   os.path.join(CKPT, "xtts", "model.pth"), "weights", True),
+    "xtts_config": ("XTTS-v2 config.json",
+                    f"{HF}/coqui/XTTS-v2/resolve/main/config.json",
+                    os.path.join(CKPT, "xtts", "config.json"), "weights", False),
+    "xtts_vocab": ("XTTS-v2 vocab.json",
+                   f"{HF}/coqui/XTTS-v2/resolve/main/vocab.json",
+                   os.path.join(CKPT, "xtts", "vocab.json"), "weights", False),
+    "xtts_speakers": ("XTTS-v2 speakers_xtts.pth",
+                      f"{HF}/coqui/XTTS-v2/resolve/main/speakers_xtts.pth",
+                      os.path.join(CKPT, "xtts", "speakers_xtts.pth"), "weights", False),
 }
 
 

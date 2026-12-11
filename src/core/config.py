@@ -122,6 +122,8 @@ class Config:
     # （5.6 s 样本漏 1.8 s）。论文 Eq.10 是 δ[:, m mod L_u] 全覆盖 → 默认补齐尾部。
     # 置 False 可回到"与上游逐行等价"的行为（报告里要写明是哪种）。
     enkidu_full_coverage: bool = True
+    # 论文 Table 2/4 的 WER 用 Whisper-large-v3（base 会把 0% 抬到 ~30%）
+    enkidu_whisper: str = field(default_factory=lambda: os.environ.get("E2E_WHISPER_A009", "large-v3"))
     asv_threshold: float = 0.2922   # 论文 Table 3：ECAPA-TDNN 的 EER 阈值
 
     def epsilon(self) -> float:
