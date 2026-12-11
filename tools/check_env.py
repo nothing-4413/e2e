@@ -102,7 +102,7 @@ def check_data() -> None:
         "LibriSpeech/test-clean": "a009 跨说话人",
         "LibriSpeech/train-clean-100": "a009 单说话人 70/30",
         "arctic": "a001 Figure 4a（6 说话人）",
-        "thchs30": "a001 Figure 4b（中文）",
+        "data_thchs30/data": "a001 Figure 4b（中文）",
     }
     for rel, why in want.items():
         p = os.path.join(data, rel)

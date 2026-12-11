@@ -14,7 +14,7 @@
 | LibriSpeech dev-clean | `data/src/LibriSpeech/dev-clean` | — | a009 | OpenSLR 12（338 MB） |
 | **LibriSpeech train-clean-100** | `data/src/LibriSpeech/train-clean-100` | 只解出说话人 **4014**（165 条） | a009 论文口径：单说话人 100 条 70/30 | OpenSLR 12（6.39 GB） |
 | **CMU ARCTIC** | `data/src/arctic/{bdl,slt,clb,rms,awb,jmk}` | 6 spk × ~1132 条 / 16 kHz | a001 Figure 4a 多说话人 | festvox packed（每个 ~75 MB） |
-| **THCHS30** | `data/src/thchs30`（下载中） | 中文多说话人 | a001 Figure 4b | OpenSLR 18（6.45 GB） |
+| **THCHS30** | `data/src/data_thchs30/data` | 13388 条 / 中文多说话人 / 16 kHz | a001 Figure 4b | OpenSLR 18（6.45 GB） |
 
 下载命令：
 
@@ -35,6 +35,7 @@ python tools/fetch_arctic.py          # CMU ARCTIC 6 个说话人
 | `librispeech_spk4446_n100.jsonl` | 100 | 70/30 | a009 第一版单说话人（test-clean） |
 | **`librispeech_train100_spk4014_n100.jsonl`** | 100 | 70/30 | **a009 论文口径（train-clean-100）** |
 | **`arctic_6spk_n60.jsonl`** | 60 | test | a001 Figure 4a（6 说话人 × 10 条） |
+| **`thchs30_n100.jsonl`** | 100 | test | a001 Figure 4b（中文多说话人抽样） |
 
 生成：`python tools/build_split.py --src <dir> [--min-dur 4 --max-dur 8] [--stride 60] [--n 20] [--train-ratio 0.7] --out <name>`
 规则：按 path 升序、sha256 入库、划分只依赖排序（两台机器同 hash）。
