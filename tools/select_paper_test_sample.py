@@ -41,7 +41,7 @@ def main() -> int:
 
     tar_path = args.tar if os.path.isabs(args.tar) else os.path.join(ROOT, args.tar)
     with tarfile.open(tar_path, "r:gz") as tf:
-        names = [m.name for m in tf.getmembers()
+        names = [m.name.lstrip("./") for m in tf.getmembers()
                  if m.isfile() and os.path.splitext(m.name)[1].lower() in AUDIO_EXT]
     if args.root_in_tar:
         names = [n for n in names if n.startswith(args.root_in_tar)]
@@ -61,7 +61,7 @@ def main() -> int:
     os.makedirs(dest, exist_ok=True)
     rows = []
     with tarfile.open(tar_path, "r:gz") as tf:
-        members = {m.name: m for m in tf.getmembers()}
+        members = {m.name.lstrip("./"): m for m in tf.getmembers() if m.isfile()}
         for i in picked:
             name = names[i]
             tf.extract(members[name], path=dest)
