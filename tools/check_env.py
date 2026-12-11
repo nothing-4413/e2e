@@ -126,6 +126,29 @@ def check_weights() -> None:
         "全部就位" if not miss else f"缺 {len(miss)} 个：{miss[:3]}…（python tasks.py pull-weights）")
 
 
+def check_gsv() -> None:
+    """a001 Table 2 的 GSV 克隆后端：cnhubert + BERT + nltk 数据。"""
+    base = os.path.join(ROOT, "third_party", "E2E-VGuard", "tts_models", "gsv",
+                        "GPT_SoVITS", "pretrained_models")
+    need = {
+        "chinese-hubert-base/pytorch_model.bin": "cnhubert",
+        "chinese-hubert-base/config.json": "cnhubert cfg",
+        "chinese-hubert-base/preprocessor_config.json": "cnhubert preproc",
+        "chinese-roberta-wwm-ext-large/pytorch_model.bin": "BERT",
+        "chinese-roberta-wwm-ext-large/vocab.txt": "BERT vocab",
+    }
+    miss = [v for k, v in need.items() if not os.path.exists(os.path.join(base, k))]
+    add("GSV 克隆依赖", OK if not miss else WARN,
+        "就位" if not miss else f"缺 {miss}（python tools/download_data.py --only gsv_hubert,gsv_bert…）")
+    nltk_dir = os.path.join(ROOT, ".cache", "nltk", "corpora", "cmudict")
+    add("nltk 数据（g2p_en）", OK if os.path.exists(nltk_dir) else WARN,
+        "就位" if os.path.exists(nltk_dir) else "缺：见 docs/data_inventory.md §5")
+    for k in ("HTTP_PROXY", "HTTPS_PROXY"):
+        v = os.environ.get(k, "")
+        if v and "127.0.0.1" in v:
+            add(k, WARN, f"指向本机代理 {v}：没有该代理时 HF 下载会失败，跑克隆前先清空")
+
+
 def check_disk() -> None:
     try:
         free = shutil.disk_usage(ROOT).free / 1e9
@@ -144,6 +167,7 @@ def main() -> int:
     check_espeak()
     check_upstream()
     check_data()
+    check_gsv()
     check_weights()
     check_disk()
 

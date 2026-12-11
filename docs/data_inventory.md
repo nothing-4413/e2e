@@ -50,6 +50,11 @@ python tools/fetch_arctic.py          # CMU ARCTIC 6 个说话人
 | a009 | UFP 缓存（`checkpoints/a009/`，另有 `.cache/a009/` 按 manifest tag 区分） | 0.4 MB |
 | a090 | ToucanTTS / Vocoder / Aligner / embedding_gan | 0.5 GB |
 | XTTS-v2（可选） | model.pth + config/vocab/speakers | 1.87 GB |
+| **GSV 克隆辅助** | `third_party/E2E-VGuard/tts_models/gsv/GPT_SoVITS/pretrained_models/` 下 chinese-hubert-base（378 MB）+ chinese-roberta-wwm-ext-large（1.31 GB）+ 各自 config/vocab/preprocessor | 1.7 GB |
+
+nltk 数据（g2p_en 用）：`.cache/nltk/{corpora,taggers,tokenizers}`，约 17 MB，来源 NLTK gh-pages。
+下载：`python tools/download_data.py --only gsv_hubert,gsv_hubert_cfg,gsv_bert,gsv_bert_cfg` 再补
+`config.json`/`vocab.txt`/`preprocessor_config.json`（脚本 HEAD 拿不到大小的三个小文件，直接 requests 拉）。
 
 校验：`python tools/check_weights.py`（覆盖 30 项，含 XTTS 精确字节数）。
 

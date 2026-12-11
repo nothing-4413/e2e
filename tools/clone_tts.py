@@ -92,7 +92,10 @@ def batch(args) -> int:
     for f in files:
         idx = int(re.match(r"(\d+)_protected", f).group(1))
         prot = load_audio(os.path.join(audio_dir, f), sr=16000)
-        wav, text, _ = clone_toucan(prot, None, eng)
+        if args.tts == "gsv":
+            wav, text, _ = clone_gsv(prot, None)
+        else:
+            wav, text, _ = clone_toucan(prot, None, eng)
         save_audio(os.path.join(out_dir, f), type(prot)(wav=wav, sr=16000))
         hyp = eng.transcribe(type(prot)(wav=wav, sr=16000))
         rec = {"id": idx, "protected": os.path.relpath(os.path.join(audio_dir, f), ROOT).replace("\\", "/"),
@@ -124,12 +127,40 @@ def batch(args) -> int:
     return 0
 
 
+_GSV = None
+
+
 def clone_gsv(protected, text: str | None):
-    """GSV 零样本克隆（代码路径，未在本机验证）。"""
-    raise NotImplementedError(
-        "GSV clone 需要 chinese-hubert-base + chinese-roberta-wwm-ext-large + g2p_en；\n"
-        "先跑 `python tools/fetch_gsv_extra.py`，再把 tts_models/gsv/api.py 的 get_tts_wav 接进来。"
-    )
+    """GSV 零样本克隆：上游 api.get_tts_wav(ref=受保护音频, prompt_text=它的转写, text)。
+
+    与论文 Table 2 的"攻击者拿到公开音频后克隆"一致：参考音频是**受保护**的那条。
+    """
+    global _GSV
+    import tempfile
+
+    from src.core.io import save_audio
+    from tools.gsv_backend import GSVCloner
+
+    eng = _engine()
+    prompt = eng.transcribe(protected).strip()
+    text = text or prompt
+    lang = "zh" if any("\u4e00" <= c <= "\u9fff" for c in text) else "en"
+    if _GSV is None:
+        _GSV = GSVCloner(device="cuda" if CONFIG.resolve_device() == "cuda" else "cpu")
+    with tempfile.TemporaryDirectory() as td:
+        ref = os.path.join(td, "ref.wav")
+        save_audio(ref, protected)
+        sr, wav = _GSV.clone(ref, prompt, text, language=lang)
+    wav = np.asarray(wav)
+    if wav.dtype == np.int16:
+        wav = wav.astype(np.float32) / 32768.0
+    else:
+        wav = wav.astype(np.float32)
+    # GSV v2 输出是 32 kHz，必须按真实 sr 重采样回 16 kHz（否则时长/相似度全错）
+    from src.core.io import Audio, resample
+
+    wav = resample(Audio(wav=wav.reshape(-1), sr=int(sr)), 16000).wav
+    return wav, text, eng
 
 
 def main() -> int:
@@ -157,8 +188,7 @@ def main() -> int:
     if args.tts == "toucan":
         wav, text, eng = clone_toucan(prot, args.text or None)
     else:
-        wav, text = clone_gsv(prot, args.text or None)
-        eng = None
+        wav, text, eng = clone_gsv(prot, args.text or None)
     elapsed = time.time() - t0
 
     out = args.out or os.path.join(ROOT, "results", "cases", f"{os.path.splitext(os.path.basename(args.orig))[0]}_clone.wav")

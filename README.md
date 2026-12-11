@@ -123,7 +123,7 @@ make setup && make demo && make serve
 | Table 1 的 **PESQ**（1.949 / 2.324） | ❌ | 官方 `pesq` 是 C 扩展，本机无 MSVC Build Tools；改用 STOI 作为可感知性佐证（D015） |
 | Table 4 消融的 SNR | ✅ | 同上 |
 | Table 1 的 WER / SIM 六列 | ❌ | 需微调 6 个 TTS（课程明确"无需训练"） |
-| Table 2 零样本 7 模型 | ⚠️ 1/7 列 | `tools/clone_tts.py`：把受保护音频当参考，用 IMS-Toucan 克隆；实测 SIM(原音,克隆)=0.20、WER=0.0（单条样例）。GSV/StyleTTS2 的克隆后端留了接口 |
+| Table 2 零样本 7 模型 | ⚠️ 1/7 列 | **GSV 已跑通**（`tools/clone_tts.py --tts gsv`，直接调上游 `api.get_tts_wav`）：同一条 5.97 s 样例，从原音克隆 SIM=**0.447** / WER=0.0，从受保护音频克隆 SIM=**0.142** / WER=0.0（音色 −68%、内容不变）。另有 IMS-Toucan 后端（SIM 0.20 / WER 0.0） |
 | Table 5 增广鲁棒性 | ⚠️ 部分 | 只做 ASR 侧的"保护存活率" |
 | Table 10/11 主观 MOS | ❌ | 无被试 |
 
