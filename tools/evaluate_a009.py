@@ -62,6 +62,8 @@ def main() -> int:
 
     path = os.path.join(ROOT, "data", "manifests", f"{args.manifest}.jsonl")
     rows = read_manifest(path)
+    # UFP 缓存要按数据划分区分，否则会复用别的说话人训出来的扰动
+    CONFIG.enkidu_ufp_tag = manifest_sha256(path)[:8]
     # 论文口径（a009 §5.1）：单个说话人的 70 条训 UFP / 30 条测，manifest 里已标好 split。
     # 老 manifest（全 test、无划分）退回"前 train 条训、后 test 条测"的旧行为。
     if any(r.get("split") in ("train", "test") for r in rows):

@@ -122,7 +122,7 @@ class A009Adapter:
         with contextlib.redirect_stdout(buf):
             real, imag = self.enkidu(tensors)
         elapsed = time.time() - t0
-        self.noise = (real, imag)
+        self.noise = (real.to(self.device), imag.to(self.device))
         self.fit_meta = {
             "n_train": len(tensors),
             "train_seconds": round(elapsed, 2),
@@ -137,8 +137,12 @@ class A009Adapter:
 
     # ------------------------------------------------------------ UFP 缓存
     def _ufp_name(self) -> str:
+        # 缓存键必须包含数据来源：以前只有 steps/L/n，换了 manifest/说话人仍会命中旧缓存
+        # （2026-12-11 实际踩到：spk4014 的实验复用了 spk4446 训出的 UFP）。
+        tag = getattr(self.cfg, "enkidu_ufp_tag", "") or ""
+        suffix = f"_{tag}" if tag else ""
         return (f"ufp_s{self.cfg.enkidu_steps}_L{self.cfg.enkidu_frame_length}"
-                f"_n{self.cfg.enkidu_train_samples}.npz")
+                f"_n{self.cfg.enkidu_train_samples}{suffix}.npz")
 
     def ufp_path(self) -> str:
         """写入位置（.cache 是可写卷；checkpoints 随权重交付、只读）。"""
@@ -244,13 +248,17 @@ class A009Adapter:
             if use_cuda:
                 torch.cuda.synchronize()
 
+        # 刚 fit 出来的 UFP 可能还在 CPU（enkidu 返回的张量不一定跟模型同设备），
+        # 这里统一搬一次，否则 _add_noise_full 里 cuda + cpu 会炸。
+        real = self.noise[0].to(self.device)
+        imag = self.noise[1].to(self.device)
         # GPU 上是异步 kernel：不同步的话计时只量到"发射"，不是墙钟
         _sync()
         t0 = time.perf_counter()
         if self.cfg.enkidu_full_coverage:
-            out = self._add_noise_full(wave.to(self.device), self.noise[0], self.noise[1], lvl, smooth)
+            out = self._add_noise_full(wave.to(self.device), real, imag, lvl, smooth)
         else:
-            out = self.enkidu.add_noise(wave.to(self.device), self.noise[0], self.noise[1],
+            out = self.enkidu.add_noise(wave.to(self.device), real, imag,
                                         mask_ratio=0.0, random_offset=False, noise_smooth=smooth)
         _sync()
         elapsed = time.perf_counter() - t0

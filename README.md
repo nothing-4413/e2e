@@ -16,14 +16,14 @@
 
 | slug | 论文 | 类型 | 能力集 | 状态 |
 | --- | --- | --- | --- | --- |
-| **a001** | E2E-VGuard（NeurIPS 2025） | 逐条对抗扰动（音色+发音） | `protect` | ✅ 推理/评测/前端/加分项已跑通；SNR 19.19 dB 与作者样例差 0.03 dB |
-| **a009** | Enkidu（ACM MM 2025） | 通用频域扰动 UFP（实时） | `protect` | ✅ 推理/评测/前端已跑通；RTC 0.0015@60 s，域内 SECS 0.229 |
-| a090 | Code-Switching Voice Anonymization（Interspeech 2025） | 重合成匿名化 | `protect` | ⚠️ **未跑通**：SEAME/MIAMI 数据集需授权、半知情 ASV 需训练（`papers/a090/card.md` §7） |
+| **a001** | E2E-VGuard（NeurIPS 2025） | 逐条对抗扰动（音色+发音） | `protect` | ✅ 推理/评测/前端/加分项已跑通；LibriTTS 24 kHz **n=20**：SNR 16.47 dB / STOI 0.885（官方样例 19.19 dB 与作者差 0.03 dB） |
+| **a009** | Enkidu（ACM MM 2025） | 通用频域扰动 UFP（实时） | `protect` | ✅ 推理/评测/前端已跑通；单说话人 70/30 **拒绝率 70%**、STOI 0.79、RTC 热态 0.4 ms/5.6 s |
+| **a090** | Code-Switching Voice Anonymization（Interspeech 2025） | 重合成匿名化 | `protect` | ✅ **单文件已跑通（纯 CPU）**：3.3 s 音频 77 s，原音 vs 匿名音 ECAPA 余弦 **0.173**（<0.7）、WER 0.0–0.25；混说走 `E2E_A090_LANG=cs`。评测表仍不可复现（SEAME/MIAMI 授权 + 半知情 ASV 需训练） |
 
 三篇都按 `src/plugins/<slug>/adapter.py` 接入，前端下拉框切换，后端 `/api/*` 共用一个入口：
 
 ```bash
-python tasks.py serve        # 浏览器 http://127.0.0.1:8000，模型下拉框可选 a001 / a009
+python tasks.py serve        # 浏览器 http://127.0.0.1:8000，模型下拉框可选 a001 / a009 / a090
 ```
 
 
@@ -73,9 +73,17 @@ make setup && make demo && make serve
 | CosyVoice CAM++ `campplus.onnx` | HF `FunAudioLLM/CosyVoice-300M` | 27 MB |
 | WavLM-base-plus | HF `microsoft/wavlm-base-plus` | 360 MB |
 | wav2vec2-base-960h（目标 ASR） | HF `facebook/wav2vec2-base-960h` | 360 MB |
+| ECAPA-TDNN（声纹，论文 SIM/SECS） | HF `speechbrain/spkrec-ecapa-voxceleb` | 85 MB |
+| X-Vector / ResNet ASV | HF `speechbrain/spkrec-{xvect,resnet}-voxceleb` | 16 + 59 MB |
+| Cam++ / ERes2Net ASV（a009 Table 2） | ModelScope `iic/speech_{campplus,eres2net}_sv_zh-cn_16k-common` | 27 + 211 MB |
+| Whisper base / large-v3 | OpenAI / HF `openai/whisper-large-v3` | 139 MB / 2.9 GB |
+| **a090** ToucanTTS / Vocoder / Aligner / embedding_gan | HF `Flux9665/ToucanTTS` | 191 / 119 / 162 / 1.2 MB |
+| XTTS-v2（a001 Table 2 单列，可选） | HF `coqui/XTTS-v2` | 1.87 GB |
 
 `python tasks.py pull-weights` 会自动下载并写 `weights/manifest.json`（sha256）；
-`python tools/check_weights.py` 校验。**VITS 那份不在 HF/GitHub，只有 Google Drive**——这是本项目唯一需要手动/代理的权重。
+`python tools/check_weights.py` 校验（覆盖上面全部 30 项）。
+`tools/download_data.py --group data|weights` 下数据集与权重；ModelScope 的 ASV 用 `tools/fetch_extra.py`。
+**VITS 那份不在 HF/GitHub，只有 Google Drive**——这是本项目唯一需要手动/代理的权重。
 
 ## 3. 架构
 
@@ -111,7 +119,7 @@ make setup && make demo && make serve
 
 | 论文表 | 能否复现 | 说明 |
 | --- | --- | --- |
-| Table 1 的 **SNR**（18.523 UT / 20.470 T） | ✅ | 不需要下游 TTS；本机 5.8 s 样例跑出 19.192 dB，与作者提供的受保护样例 19.221 dB 差 0.03 dB |
+| Table 1 的 **SNR**（18.523 UT / 20.470 T） | ✅ | 不需要下游 TTS。官方 5.8 s 样例 19.192 dB（与作者发布的受保护样例 19.221 差 0.03 dB）；LibriTTS 24 kHz **多说话人 n=20 均值 16.47 dB**（低 2.06 dB，主因是子集电平偏低 + 一条轻声样本，剔除后 17.26） |
 | Table 1 的 **PESQ**（1.949 / 2.324） | ❌ | 官方 `pesq` 是 C 扩展，本机无 MSVC Build Tools；改用 STOI 作为可感知性佐证（D015） |
 | Table 4 消融的 SNR | ✅ | 同上 |
 | Table 1 的 WER / SIM 六列 | ❌ | 需微调 6 个 TTS（课程明确"无需训练"） |
@@ -129,16 +137,32 @@ make setup && make demo && make serve
 | STOI（0.71） | ✅ | **0.829**（noise 0.4） |
 | WER（0.00%） | ❌ | **29.2%**：Whisper base + 跨说话人 UFP（论文是 large-v3 + 同说话人） |
 
-### 4.2 a090（未跑）
+### 4.2 a090（单文件已跑通，评测表不可复现）
 
-`papers/a090/card.md`：SEAME/MIAMI **需授权**、半知情 ASV **需训练**、仓库只有批量 kaldi 入口——
-本轮没有产出任何 a090 数字，不编造。
+| 项 | 结果 |
+| --- | --- |
+| 单条 wav → 匿名化 wav | ✅ 纯 CPU；3.28 s 输入 → 2.34 s 输出，全链路 **77 s**（加载 26 + Whisper-large-v3 46 + TTS 4.5） |
+| 原音 vs 匿名音 ECAPA 余弦 | **0.173**（阈值 0.7）→ 音色确实换掉 |
+| 内容保留 | Whisper 回写 WER **0.00–0.25**（同一条样例两次跑分别 0.0 / 0.25） |
+| 混说 | `E2E_A090_LANG=cs` 走 `AnonCSFastSpeech2`，中英逐词语言，示例 `results/a090_smoke/tts_cs_probe.wav` |
+| Table 2/3/4（EER/MER/CSP） | ❌ SEAME/MIAMI 需授权 + 半知情 ASV 需训练 → 只能写"不可复现 + 原因" |
+
+实测命令：
+
+```powershell
+.\.py310\python.exe tools\a090_smoke.py `
+  --input third_party\E2E-VGuard\data\speakers_database\librispeech_p1089-134686-0001.wav `
+  --out results\a090_smoke\anon.wav
+```
 
 ## 5. 命令表
 
 | 命令 | 作用 |
 | --- | --- |
-| `python tools/evaluate_a009.py --train 20 --test 4 --steps 40` | a009：训练 UFP + 评测（RTC/STOI/WER/SECS/档位扫描） |
+| `python tools/evaluate_a009.py --manifest librispeech_train100_spk4014_n100 --train 70 --test 30 --steps 40` | a009：训练 UFP + 评测（RTC/STOI/WER/SECS/档位扫描），单说话人 70/30 |
+| `python tools/a090_smoke.py --input x.wav --out y.wav` | a090：单条 wav 匿名化（CPU，约 1–2 分钟） |
+| `python tools/recover_run.py --run results/runs/<dir> --manifest <name>` | 从崩溃 run 的 `stdout.log` 抢救逐样本指标 |
+| `python tools/build_split.py --src data/src/LibriTTS/test-clean --min-dur 4 --max-dur 8 --stride 60 --n 20 --out libritts_4to8s_n20` | 按论文口径造 manifest |
 | `python tasks.py setup` | 装依赖 + 建 `checkpoints` junction + 拉权重 |
 | `python tasks.py pull-weights` | 只拉权重并校验 sha256 |
 | `python tasks.py demo` | 单条冒烟（保护 + 指标 + ASR 前后转写） |
