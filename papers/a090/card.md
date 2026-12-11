@@ -2,7 +2,7 @@
 
 > 依据：`docs/paper_a090_raw.txt`（用户提供 `meyer25_interspeech.pdf`，Interspeech 2025，5 页）
 > + 官方仓库 `third_party/speaker-anonymization`（`codeswitching` 分支，2026-12-10 clone）。
-> **状态：未跑通**（本轮只做到论文卡 + 仓库/依赖/权重核查；阻塞点见 §7，不含任何"跑出来的数字"）。
+> **状态：单文件推理已在 CPU 上跑通**（2026-12-11，见 §8）；论文表格仍不可复现（缺 SEAME/MIAMI 授权数据 + 半知情 ASV），不含任何"论文数字"。
 
 ## 1. 基本信息
 
@@ -92,3 +92,29 @@ a090 的**推理链路**（Whisper 转写 → GAN 采样声纹 → Toucan 重合
 1. 单独 venv + 子模块 + 700 MB 权重 → 跑通"单条 wav → 匿名化 wav"（拿"方法复现"分）；
 2. 用 Whisper 算匿名前后 WER（效用）与 ECAPA 相似度（隐私代理，**不是**论文的 EER）；
 3. 论文的 EER/MER 表如实标注"因数据集授权与半知情 ASV 训练，未复现"。
+
+## 8. 单文件推理已跑通（2026-12-11，CPU）
+
+入口：`tools/a090_smoke.py`（CLI）；适配器：`src/plugins/a090/adapter.py`；链路：`src/plugins/a090/engine.py`。
+
+```bash
+.py310\python.exe tools\a090_smoke.py \
+  --input third_party/E2E-VGuard/data/speakers_database/librispeech_p1089-134686-0001.wav \
+  --out results/a090_smoke/anon.wav --json
+# load=21.92s asr=43.63s embed=0.33s gan=0.01s tts=4.39s total=70.87s
+# out dur=2.34s sr=16000 ratio=0.713
+# ECAPA cosine(original, anon) = 0.173 (threshold 0.7)
+```
+
+- 输入 3.28 s → 输出 2.34 s / 16 kHz；ECAPA 余弦 **0.173**（< 0.7）；
+- `/api/protect?slug=a090` 实测：`snr_db/pesq/stoi = null`，`secs_before_after=0.234`，`WER=0.25`，耗时 53.8 s；
+- **混说路径也可用**：`E2E_A090_LANG=cs` → `AnonCSFastSpeech2`（逐词判语言、逐 phone 选语言 embedding）。
+  同一条英文 wav 实测 WER **0.0**、余弦 0.231；`results/a090_smoke/tts_cs_probe.wav` 是中英混说合成例
+  （4.90 s）。en+es 那对仍需联网拉 HF 的 LID 模型，本机离线只支持 en+zh。
+- 时间上限：5 s 音频 < 3 min（Whisper-large-v3 占 ~44 s，是主要成本）。
+
+**上游零修改**（`git status third_party` 为空），4 个 Windows/离线坑全部在 `src/plugins/a090/bootstrap.py` 处理：
+`dotwiz`/`imageio` 缺失 → 最小 shim；`anonymization.modules.__init__` 拉 espnet → 轻量命名空间包；
+WGAN 的 `nn.DataParallel(device_ids=[None])` → 构造期零搬运包装；`EncoderClassifier.from_hparams`
+要联网找 `custom.py`/`label_encoder.txt` → 在 `.cache/a090/ecapa/` materialize 纯本地目录。
+

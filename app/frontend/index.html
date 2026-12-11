@@ -62,6 +62,7 @@
       <select id="model">
         <option value="a001">a001 · E2E-VGuard（逐条对抗扰动，慢）</option>
         <option value="a009">a009 · Enkidu（通用频域扰动，实时）</option>
+        <option value="a090">a090 · 混说语音匿名化（整段重合成，CPU ~1-2 分钟）</option>
       </select>
       <label>音色模式</label>
       <select id="timbre">
@@ -96,10 +97,12 @@
         <div class="metric"><div class="k">SNR (dB)</div><div class="v" id="mSnr">—</div></div>
         <div class="metric"><div class="k">PESQ</div><div class="v" id="mPesq">—</div></div>
         <div class="metric"><div class="k">STOI</div><div class="v" id="mStoi">—</div></div>
+        <div class="metric"><div class="k">ECAPA 余弦 (↓)</div><div class="v" id="mSim">—</div></div>
+        <div class="metric"><div class="k">WER (↓)</div><div class="v" id="mWer">—</div></div>
         <div class="metric"><div class="k">耗时 (s)</div><div class="v" id="mTime">—</div></div>
         <div class="metric"><div class="k">RTF</div><div class="v" id="mRtf">—</div></div>
       </div>
-      <div class="hint" style="margin-top:10px">论文 Table 1（LibriTTS, 4090）：SNR 18.523 / PESQ 1.949（UT）。</div>
+      <div class="hint" style="margin-top:10px">论文 Table 1（LibriTTS, 4090）：SNR 18.523 / PESQ 1.949（UT）。<b>a090 是整段重合成，波形不对齐</b>：SNR/PESQ/STOI 无定义，只看 ECAPA 余弦（隐私代理）与 WER（内容保留）。</div>
     </section>
   </div>
 
@@ -187,9 +190,13 @@ $('btnProtect').onclick = async () => {
     $('mSnr').textContent = r.metrics.snr_db?.toFixed(2) ?? '—';
     $('mPesq').textContent = r.metrics.pesq?.toFixed(3) ?? '—';
     $('mStoi').textContent = r.metrics.stoi?.toFixed(3) ?? '—';
+    $('mSim').textContent = r.metrics.secs_before_after?.toFixed(3) ?? '—';
+    $('mWer').textContent = (r.metrics.wer !== null && r.metrics.wer !== undefined)
+      ? (r.metrics.wer * 100).toFixed(1) + '%' : '—';
     $('mTime').textContent = r.metrics.elapsed_s ?? '—';
     $('mRtf').textContent = r.rtc ? ('RTC ' + r.rtc) : (r.metrics.rtf ?? '—');
     $('mSnr').className = 'v ' + (r.metrics.snr_db > 15 ? 'ok' : 'warn');
+    $('mSim').className = 'v ' + (r.metrics.secs_before_after !== null && r.metrics.secs_before_after < 0.7 ? 'ok' : 'warn');
     $('tTarget').textContent = r.target_text || (r.slug === 'a009' ? '（a009 不设目标文本：它的目标是破坏声纹，不改语义）' : '—');
     if (r.transcript) {
       $('tBefore').textContent = r.transcript.before || '—';

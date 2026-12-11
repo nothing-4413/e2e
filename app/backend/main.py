@@ -25,15 +25,17 @@ from src.core import attacks as atk  # noqa: E402
 from src.core.config import CONFIG  # noqa: E402
 from src.core.io import Audio, load_audio, read_manifest, resample, save_audio  # noqa: E402
 from src.core.metrics import pesq_score, snr_db, stoi_score  # noqa: E402
+from src.core.metrics import wer as wer_score  # noqa: E402
 from src.core.runner import env_fingerprint  # noqa: E402
 from src.plugins.a001.adapter import A001Adapter  # noqa: E402
 from src.plugins.a009.adapter import A009Adapter  # noqa: E402
+from src.plugins.a090.adapter import A090Adapter  # noqa: E402
 
 WORK = os.path.join(ROOT, "results", "web")
 os.makedirs(WORK, exist_ok=True)
 
 # 模型注册表：新增一篇只要在这里加一行（前端下拉框自动出现）
-ADAPTERS = {"a001": A001Adapter, "a009": A009Adapter}
+ADAPTERS = {"a001": A001Adapter, "a009": A009Adapter, "a090": A090Adapter}
 
 STATE: dict = {"adapters": {}, "ready": {}, "errors": {}, "fingerprints": {}, "t0": time.time()}
 MODEL_LOCK = threading.Lock()  # 适配器有全局状态（os.chdir / lr / device），进程内串行
@@ -85,14 +87,36 @@ def _save_upload(f: UploadFile) -> tuple[str, Audio]:
     return uid, audio
 
 
-def _metrics(clean: Audio, other: Audio) -> dict:
-    """SNR 在原生采样率；PESQ/STOI 统一 16 kHz（P.862 只支持 8/16 k）。"""
+def _metrics(clean: Audio, other: Audio, slug: str = "a001", adapter=None,
+             ref_text: str | None = None, hyp_text: str | None = None) -> dict:
+    """SNR 在原生采样率；PESQ/STOI 统一 16 kHz（P.862 只支持 8/16 k）。
+
+    a090 是**整段重合成**（波形与原音不对齐），SNR/PESQ/STOI 这些"波形相似度"
+    指标没有意义 ⇒ 按 slug 分支，只报 ECAPA 余弦（隐私代理）与 WER（效用）。
+    """
     def _f(v):
         try:
             f = float(v)
         except (TypeError, ValueError):
             return None
         return None if not np.isfinite(f) else round(f, 4)
+
+    if slug == "a090":
+        sim = None
+        if adapter is not None:
+            try:
+                sim = adapter.similarity(clean, other)
+            except Exception as e:  # noqa: BLE001
+                print(f"[metrics] a090 similarity failed: {type(e).__name__}: {e}")
+        w = wer_score(ref_text, hyp_text) if (ref_text and hyp_text) else None
+        return {
+            "snr_db": None,
+            "pesq": None,
+            "stoi": None,
+            "secs_before_after": _f(sim),
+            "wer": _f(w),
+            "note": "a090 重合成：波形不对齐，SNR/PESQ/STOI 无定义；只报 ECAPA 余弦与 WER",
+        }
 
     c16, o16 = resample(clean, 16000), resample(other, 16000)
     return {
@@ -174,6 +198,11 @@ def models():
         if slug == "a009":
             item.update({"noise_level": CONFIG.enkidu_noise_level,
                          "ufp_ready": getattr(ad, "noise", None) is not None})
+        if slug == "a090":
+            item.update({"num_sampled": getattr(ad, "num_sampled", None),
+                         "sim_threshold": getattr(ad, "sim_threshold", None),
+                         "whisper": getattr(ad, "whisper_model", None),
+                         "note": "重合成型：波形不对齐，只报 ECAPA 余弦与 WER"})
         out.append(item)
     return out
 
@@ -207,6 +236,9 @@ async def protect(
                     raise HTTPException(503, "a009 的通用扰动还没训练好（首次需要 3-4 分钟）")
                 kw = {} if noise_level < 0 else {"noise_level": noise_level}
                 adv, meta = a.protect(audio, tag=f"web_{uid}", **kw)
+            elif slug == "a090":
+                # 重合成：Whisper 转写（在 protect 内部）→ GAN 伪声纹 → ToucanTTS
+                adv, meta = a.protect(audio, tag=f"web_{uid}")
             else:
                 if epochs and epochs > 0 and epochs != CONFIG.epochs:
                     CONFIG.epochs = epochs  # 仅供本次演示；正式评测走 tools/evaluate.py
@@ -217,14 +249,24 @@ async def protect(
                     tag=f"web_{uid}",
                 )
             save_audio(os.path.join(WORK, f"{uid}_protected.wav"), adv)
-            m = _metrics(audio, adv)
-            tr = None
-            try:
-                engine = "target" if slug == "a001" else "whisper"
-                tr = {"before": a.transcribe(audio, engine=engine).strip(),
-                      "after": a.transcribe(adv, engine=engine).strip()}
-            except Exception as e:  # noqa: BLE001
-                tr = {"error": f"{type(e).__name__}: {e}"}
+            if slug == "a090":
+                # 参考文本 = 输入音频的转写（protect 里已经算过，别重复跑 Whisper）；
+                # 输出转写一次用于 WER。两次 Whisper 是 a090 的主要耗时。
+                ref = (meta.get("text") or "").strip()
+                hyp = a.transcribe(adv).strip()
+                m = _metrics(audio, adv, slug=slug, adapter=a, ref_text=ref, hyp_text=hyp)
+                m["elapsed_s"] = meta.get("elapsed_s")
+                tr = {"before": ref, "after": hyp}
+            else:
+                m = _metrics(audio, adv)
+                m["elapsed_s"] = meta.get("elapsed_s")
+                tr = None
+                try:
+                    engine = "target" if slug == "a001" else "whisper"
+                    tr = {"before": a.transcribe(audio, engine=engine).strip(),
+                          "after": a.transcribe(adv, engine=engine).strip()}
+                except Exception as e:  # noqa: BLE001
+                    tr = {"error": f"{type(e).__name__}: {e}"}
             return adv, meta, m, tr
 
     # 同步重活丢线程池：否则 uvicorn 单 event loop 会被一个 7 分钟的 a001 请求钉死
@@ -249,7 +291,10 @@ async def protect(
     }
     if tr is not None:
         res["transcript"] = tr
-    if m.get("pesq") is None:
+    if slug == "a090":
+        res["target_text"] = meta.get("text")  # 重合成用的就是输入转写
+        res["metric_notes"] = {"a090": m.get("note")}
+    elif m.get("pesq") is None:
         res["metric_notes"] = {"pesq": "本机缺 pesq C 扩展（PyPI 仅 sdist），PESQ 置空；见 repro D015"}
     return JSONResponse(res)
 
@@ -290,6 +335,14 @@ async def metrics(clean: UploadFile = File(...), watermarked: UploadFile = File(
     _, a1 = _save_upload(clean)
     _, a2 = _save_upload(watermarked)
     a1, a2 = resample(a1, a.sample_rate), resample(a2, a.sample_rate)
+    if slug == "a090":
+        # 重合成型：只算 ECAPA 余弦 + WER（参考 = 原始音频转写）
+        def _m090():
+            ref = a.transcribe(a1).strip()
+            hyp = a.transcribe(a2).strip()
+            return _metrics(a1, a2, slug=slug, adapter=a, ref_text=ref, hyp_text=hyp)
+
+        return await run_in_threadpool(_m090)
     return await run_in_threadpool(lambda: _metrics(a1, a2))
 
 
