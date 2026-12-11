@@ -19,7 +19,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.join(ROOT, ".py310", "python.exe")
-PROXY = os.environ.get("HTTP_PROXY", "http://127.0.0.1:7890")
+# 代理只在环境变量显式给出时使用：以前硬编码 127.0.0.1:7890，没有本地代理的机器
+# （助教机器、云主机）pip/git 会直接失败。
+PROXY = os.environ.get("E2E_PROXY") or os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or ""
+
+
+def _pip_proxy() -> list[str]:
+    return ["--proxy", PROXY] if PROXY else []
 
 UPSTREAMS = [
     # (名字, URL, 分支, commit)
@@ -90,14 +96,22 @@ def cmd_upstream(_args) -> int:
 
 def cmd_setup(args) -> int:
     py = ensure_python()
-    run([py, "-m", "pip", "install", "--proxy", PROXY, "-r", "requirements/core.txt"])
-    run([py, "-m", "pip", "install", "--proxy", PROXY,
-         "-r", "requirements/torch_cu121.txt", "--index-url", "https://download.pytorch.org/whl/cu121"])
+    # 优先用锁文件（可复现）；lock.txt 里 torch 三件套走 PyTorch 官方 wheel index
+    lock = os.path.join(ROOT, "requirements", "lock.txt")
+    if os.path.exists(lock):
+        rc = run([py, "-m", "pip", "install", "-r", lock, *_pip_proxy()])
+    else:
+        rc = run([py, "-m", "pip", "install", "-r", os.path.join(ROOT, "requirements", "core.txt"), *_pip_proxy()])
+        rc = rc or run([py, "-m", "pip", "install", "-r",
+                        os.path.join(ROOT, "requirements", "torch_cu121.txt"),
+                        "--index-url", "https://download.pytorch.org/whl/cu121", *_pip_proxy()])
+    if rc != 0:
+        print(f"[error] pip install 失败（rc={rc}），setup 中止")
+        return rc
     run([py, "-c", "import torch;print('torch',torch.__version__,'cuda',torch.cuda.is_available())"])
     cmd_upstream(args)
     cmd_link(args)
-    cmd_pull_weights(args)
-    return 0
+    return cmd_pull_weights(args)
 
 
 def cmd_link(_args) -> int:

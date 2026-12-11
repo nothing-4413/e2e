@@ -1,3 +1,4 @@
+--extra-index-url https://download.pytorch.org/whl/cu121
 ﻿annotated-doc==0.0.6
 annotated-types==0.8.0
 anyio==4.16.0
@@ -115,12 +116,12 @@ threadpoolctl==3.8.0
 tiktoken==0.7.0
 tokenizers==0.19.1
 tomli==2.5.0
-torch @ file:///C:/Users/20106/Desktop/%E8%AF%AD%E9%9F%B3%E8%AF%86%E5%88%AB/e2e-vguard/tools/bin/torch-2.3.0%2Bcu121-cp310-cp310-win_amd64.whl#sha256=002027d18a9c054f08fe9cf7a729e041229e783e065a71349015dcccc9a7137e
+torch==2.3.0+cu121
 torch-pesq==0.1.2
-torchaudio @ file:///C:/Users/20106/Desktop/%E8%AF%AD%E9%9F%B3%E8%AF%86%E5%88%AB/e2e-vguard/tools/bin/torchaudio-2.3.0%2Bcu121-cp310-cp310-win_amd64.whl#sha256=969a49fb31afd3c0d1c4b01d74514d61c44e25d7de4dbc2c4fec317fe31dc702
+torchaudio==2.3.0+cu121
 torchmetrics==1.4.2
 torchtyping==0.1.5
-torchvision @ file:///C:/Users/20106/Desktop/%E8%AF%AD%E9%9F%B3%E8%AF%86%E5%88%AB/e2e-vguard/tools/bin/torchvision-0.18.0%2Bcu121-cp310-cp310-win_amd64.whl#sha256=4ab207a0f35c8c2a43da91f19ee9248520239633dc8e11a9e4a2e77b076bb9db
+torchvision==0.18.0+cu121
 tqdm==4.66.5
 transformers==4.44.2
 typeguard==2.13.3
