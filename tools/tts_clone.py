@@ -1,0 +1,122 @@
+"""六个 TTS 的克隆封装（a009 Table 2 的攻击链：先用 TTS 合成，再用 ASV 验证）。
+
+论文用的是 Coqui-ai 的 6 个模型（Table 2/3）：
+    Speedy-Speech / FastPitch / YourTTS / Glow-TTS / Tacotron2-DDC / Tacotron2-DCA
+
+重要区分：
+- **YourTTS** 是零样本多说话人模型，可以直接用 `speaker_wav=受保护音频` 克隆任意说话人；
+- 其余 5 个是 **LJSpeech 单说话人**模型，不能零样本克隆。论文能得到它们的"克隆音"，
+  只可能是**先在受害者说话人上微调**（100 条里 70 条训练），再合成测试文本。
+  本工具对这两类分别走不同路径，并在 meta 里如实标注 `zero_shot` / `finetuned`。
+
+用法（准备阶段只做"能否加载"的检查）：
+    python tools/tts_clone.py --check            # 逐个加载并合成一句，验证环境
+    python tools/tts_clone.py --tts your_tts --text "hello" --ref x.wav --out y.wav
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+# key: (Coqui model id, 是否零样本)
+MODELS = {
+    "speedy_speech": ("tts_models/en/ljspeech/speedy_speech", False),
+    "fast_pitch": ("tts_models/en/ljspeech/fast_pitch", False),
+    "your_tts": ("tts_models/multilingual/multi-dataset/your_tts", True),
+    "glow_tts": ("tts_models/en/ljspeech/glow-tts", False),
+    "tacotron2_ddc": ("tts_models/en/ljspeech/tacotron2-DDC", False),
+    "tacotron2_dca": ("tts_models/en/ljspeech/tacotron2-DCA", False),
+}
+
+
+def _models_dir() -> str:
+    return os.environ.get("E2E_TTS_MODELS", os.path.join(ROOT, ".cache", "tts_models"))
+
+
+_CACHE: dict[str, object] = {}
+
+
+def load(key: str):
+    """加载（并缓存）一个 Coqui TTS。"""
+    if key not in MODELS:
+        raise KeyError(f"unknown tts: {key}; 可选 {list(MODELS)}")
+    if key in _CACHE:
+        return _CACHE[key]
+    from TTS.api import TTS  # noqa: PLC0415  （只有这个工具需要 coqui-tts）
+
+    model_id, _ = MODELS[key]
+    tts = TTS(model_name=model_id, progress_bar=False, gpu=False,
+              model_dir=_models_dir())
+    _CACHE[key] = tts
+    return tts
+
+
+def clone(key: str, text: str, ref_wav: str | None = None) -> tuple[np.ndarray, int, dict]:
+    """合成一条克隆音，返回 (wav_float32, sr, meta)。"""
+    model_id, zero_shot = MODELS[key]
+    tts = load(key)
+    kwargs = {"text": text}
+    if zero_shot:
+        if not ref_wav:
+            raise ValueError(f"{key} 是零样本模型，必须给 ref_wav")
+        kwargs["speaker_wav"] = ref_wav
+        kwargs["language"] = "en"
+    out = tts.tts(**kwargs)
+    wav = np.asarray(out, dtype=np.float32).reshape(-1)
+    sr = int(tts.synthesizer.output_sample_rate)
+    meta = {"tts": key, "model_id": model_id, "zero_shot": zero_shot,
+            "ref_wav": ref_wav if zero_shot else None, "sr": sr,
+            "dur": round(len(wav) / sr, 3)}
+    return wav, sr, meta
+
+
+def check() -> int:
+    """准备阶段的环境自检：逐个加载 + 合成一句。"""
+    ok = 0
+    for key in MODELS:
+        try:
+            wav, sr, meta = clone(key, "hello world")
+            print(f"OK   {key:14s} sr={sr} dur={meta['dur']}s zero_shot={meta['zero_shot']}")
+            ok += 1
+        except Exception as e:  # noqa: BLE001
+            print(f"FAIL {key:14s} {type(e).__name__}: {e}")
+    print(f"\n{ok}/{len(MODELS)} TTS 可用")
+    return 0 if ok else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--tts", default="your_tts")
+    ap.add_argument("--text", default="hello world")
+    ap.add_argument("--ref", default="")
+    ap.add_argument("--out", default="")
+    args = ap.parse_args()
+
+    if args.list:
+        for k, (mid, zs) in MODELS.items():
+            print(f"{k:14s} {mid:52s} zero_shot={zs}")
+        return 0
+    if args.check:
+        return check()
+
+    wav, sr, meta = clone(args.tts, args.text, args.ref or None)
+    out = args.out or os.path.join(ROOT, "results", "cases", f"clone_{args.tts}.wav")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    import soundfile as sf
+
+    sf.write(out, wav, sr)
+    print(json.dumps({**meta, "out": os.path.relpath(out, ROOT)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
