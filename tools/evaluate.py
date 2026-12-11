@@ -136,6 +136,11 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
         print(f"[{i + 1}/{len(rows)}] {row['path']} SNR={rec['snr_db']} PESQ={rec['pesq']} "
               f"STOI={rec['stoi']} WER(asr)={rec['asr_wer']} t={rec['elapsed_s']}s")
         save_audio(os.path.join(run.dir, "audio", f"{i:02d}_protected.wav"), adv)
+        # 长音频的反传图会把 8 GB 显存推到 7.7 GB、随后掉速 4-8 倍；每个样本后回收
+        if CONFIG.resolve_device() == "cuda":
+            import torch
+
+            torch.cuda.empty_cache()
 
     run.metrics["metrics"] = {
         "snr_db": _clean(mean([s["snr_db"] for s in samples])),

@@ -65,6 +65,9 @@ def main() -> int:
     ap.add_argument("--split-all", default="test", choices=["train", "dev", "test"],
                     help="不做划分时统一打的标签")
     ap.add_argument("--speaker", default="", help="只保留该说话人（可选）")
+    ap.add_argument("--min-dur", type=float, default=0.0, help="最短时长（秒）")
+    ap.add_argument("--max-dur", type=float, default=0.0, help="最长时长（秒），0=不限")
+    ap.add_argument("--stride", type=int, default=1, help="按排序每隔 N 条取 1 条（跨说话人抽样用）")
     args = ap.parse_args()
 
     src = args.src if os.path.isabs(args.src) else os.path.join(ROOT, args.src)
@@ -74,25 +77,30 @@ def main() -> int:
     if not files:
         print(f"no audio under {src} (speaker={args.speaker or '-'})")
         return 1
-    if args.n:
-        files = files[: args.n]
 
     rows = []
-    for i, p in enumerate(files):
-        if args.train_ratio > 0:
-            # 交错划分：避免"前 70 条恰好都在前几个 chapter"的偏置
-            split = "train" if (i % 10) < round(args.train_ratio * 10) else "test"
-        else:
-            split = args.split_all
+    for p in files:
         a = load_audio(p, sr=None)
+        if args.min_dur and a.duration < args.min_dur:
+            continue
+        if args.max_dur and a.duration > args.max_dur:
+            continue
         rows.append({
             "path": os.path.relpath(p, ROOT).replace("\\", "/"),
             "sha256": sha256_file(p),
             "dur": round(a.duration, 3),
             "sr": a.sr,
-            "split": split,
+            "split": args.split_all,
             "spk": speaker_of(p),
         })
+    if args.stride > 1:
+        rows = rows[:: args.stride]
+    if args.n:
+        rows = rows[: args.n]
+    if args.train_ratio > 0:
+        for i, r in enumerate(rows):
+            # 交错划分：避免"前 70 条恰好都在前几个 chapter"的偏置
+            r["split"] = "train" if (i % 10) < round(args.train_ratio * 10) else "test"
 
     out = os.path.join(ROOT, "data", "manifests", f"{args.out}.jsonl")
     write_manifest(out, rows)
