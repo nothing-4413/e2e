@@ -252,11 +252,16 @@ class A001Adapter:
 
                 model = getattr(self, "_whisper", None)
                 if model is None:
-                    root = os.path.join(self.cfg.cache, "whisper")
-                    _ensure_whisper_weights(self.cfg.whisper_model, root)
-                    model = whisper.load_model(
-                        self.cfg.whisper_model, device=self.device, download_root=root
-                    )
+                    name = self.cfg.whisper_model
+                    # checkpoints/whisper 是"随权重交付"的位置（medium / large-v3 都在这里）；
+                    # 只有缺文件时才走 .cache 自下载（1.4 GB，服务器上会卡很久）
+                    shipped = os.path.join(self.cfg.checkpoints, "whisper")
+                    if os.path.exists(os.path.join(shipped, f"{name}.pt")):
+                        root = shipped
+                    else:
+                        root = os.path.join(self.cfg.cache, "whisper")
+                        _ensure_whisper_weights(name, root)
+                    model = whisper.load_model(name, device=self.device, download_root=root)
                     self._whisper = model
                 return model.transcribe(p)["text"]
             finally:
