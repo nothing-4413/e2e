@@ -18,7 +18,12 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PY = os.path.join(ROOT, ".py310", "python.exe")
+# 解释器：优先 E2E_PYTHON；Windows 用嵌入式 .py310；Linux 用 .venv（服务器上就是 /opt/e2e-venv）
+_DEFAULT_PY = (
+    os.path.join(ROOT, ".py310", "python.exe") if os.name == "nt"
+    else os.path.join(ROOT, ".venv", "bin", "python")
+)
+PY = os.environ.get("E2E_PYTHON") or _DEFAULT_PY
 # 代理只在环境变量显式给出时使用：以前硬编码 127.0.0.1:7890，没有本地代理的机器
 # （助教机器、云主机）pip/git 会直接失败。
 PROXY = os.environ.get("E2E_PROXY") or os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or ""
@@ -45,12 +50,20 @@ def run(cmd: list[str], **kw) -> int:
 
 def ensure_python() -> str:
     if not os.path.exists(PY):
-        print(
-            "缺少 .py310（Python 3.10 嵌入式发行版）。\n"
-            "  1) python tools/fetch.py https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip tools/bin/py310-embed.zip\n"
-            "  2) 解压到 .py310/，把 python310._pth 改成: python310.zip / . / Lib\\site-packages / .. / import site\n"
-            "  3) python tools/fetch.py <pip wheel> tools/bin/pip.whl 后解压进 .py310/Lib/site-packages\n"
-        )
+        if os.name == "nt":
+            print(
+                "缺少 .py310（Python 3.10 嵌入式发行版）。\n"
+                "  1) python tools/fetch.py https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip tools/bin/py310-embed.zip\n"
+                "  2) 解压到 .py310/，把 python310._pth 改成: python310.zip / . / Lib\\site-packages / .. / import site\n"
+                "  3) python tools/fetch.py <pip wheel> tools/bin/pip.whl 后解压进 .py310/Lib/site-packages\n"
+            )
+        else:
+            print(
+                f"缺少虚拟环境：{PY}\n"
+                "  在 Linux 服务器上：bash deploy/server_setup.sh（会建 /opt/e2e-venv 并装依赖）\n"
+                "  或手动：python3 -m venv .venv && .venv/bin/pip install -r requirements/lock.txt\n"
+                "  也可以设 E2E_PYTHON=/opt/e2e-venv/bin/python 指定解释器\n"
+            )
         sys.exit(2)
     return PY
 
