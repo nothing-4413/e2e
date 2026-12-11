@@ -234,7 +234,7 @@ class A001Adapter:
 
                 model = getattr(self, "_whisper", None)
                 if model is None:
-                    root = os.path.join(self.cfg.checkpoints, "whisper")
+                    root = os.path.join(self.cfg.cache, "whisper")
                     _ensure_whisper_weights(self.cfg.whisper_model, root)
                     model = whisper.load_model(
                         self.cfg.whisper_model, device=self.device, download_root=root

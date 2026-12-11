@@ -106,7 +106,51 @@ scp root@<EIP>:/opt/e2e/checkpoints/VITS/pretrained_ljs.pth ./checkpoints/VITS/
 
 ---
 
-## 五、本机/服务器已就位清单
+## 五、磁盘布局（2026-12-11 调整：数据搬到 D 盘）
+
+本机把**只读的大文件**放 D 盘、**可写缓存**留在工作区，仓库里用 **目录联接（junction）** 指向 D 盘，
+所以代码里的相对路径（`checkpoints/…`、`data/src/…`）完全不用改：
+
+```
+C:\Users\20106\Desktop\语音识别\e2e-vguard\
+├─ checkpoints\          → [junction] D:\e2e-data\checkpoints\     2.83 GB（权重，只读）
+├─ data\src\             → [junction] D:\e2e-data\data-src\        数据集（用户自行下载）
+├─ data\manifests\          评测清单（小文件，随仓库走）
+└─ .cache\                  可写缓存：hf / whisper / a009(UFP)
+```
+
+| 路径 | 在哪 | 大小 | 为什么 |
+| --- | --- | --- | --- |
+| `checkpoints/` | **D 盘** | 2.83 GB | 权重体积大、运行时只读 |
+| `data/src/` | **D 盘** | 按需 | 数据集体积大 |
+| `.cache/hf` | C 盘工作区 | 805 MB | transformers 会往里写 lock/缓存，必须在可写卷 |
+| `.cache/whisper` | C 盘工作区 | 139 MB | whisper 下载/校验要写 |
+| `.cache/a009` | C 盘工作区 | 0.4 MB | UFP 训练产物要写 |
+
+**为什么要拆**：Windows 上 junction 指向工作区之外时，沙箱/权限模型通常只允许**读**，
+写入（HF 缓存、whisper 权重、UFP 缓存）会被拒绝——所以把"会写的东西"放回 `.cache/`（工作区内）。
+
+重建这个布局（换机器时）：
+
+```powershell
+# 1) D 盘建目录并搬过去（或直接让下载器指到 D）
+mkdir D:\e2e-data\checkpoints; mkdir D:\e2e-data\data-src
+robocopy .\checkpoints D:\e2e-data\checkpoints /E /MOVE
+robocopy .\data\src    D:\e2e-data\data-src    /E /MOVE
+
+# 2) 建联接
+cmd /c mklink /J .\checkpoints D:\e2e-data\checkpoints
+cmd /c mklink /J .\data\src    D:\e2e-data\data-src
+
+# 3) 校验（读得到就行，写由 .cache 承担）
+python tools/check_weights.py      # 期望 ALL OK
+```
+
+仓库内已附 `deploy/link_data_drive.ps1`，一键完成上面三步。
+
+---
+
+## 六、云服务器上的旧清单（供对照，服务器 2026-12-11 已关机）
 
 ```
 /opt/e2e/checkpoints/            # 2.9 GB，13 个文件，sha256 已登记
@@ -117,10 +161,9 @@ scp root@<EIP>:/opt/e2e/checkpoints/VITS/pretrained_ljs.pth ./checkpoints/VITS/
 ├─ wavlm/                                  378 MB
 ├─ wav2vec2-base-960h/                     361 MB
 ├─ whisper/base.pt                         139 MB
-├─ ecapa/                                   80 MB（speechbrain 缓存）
-└─ a009/ufp_s40_L120_n20.npz               460 KB（UFP）
+├─ ecapa/                                   80 MB
+└─ a009/ufp_s40_L120_n20.npz               460 KB
 
-/opt/e2e/data/src/
-├─ LibriSpeech/test-clean/                 358 MB（已解压，说话人 4446 的 100 条已建 manifest）
-└─ librispeech_test_clean.tar.gz           346.7 MB
+/opt/e2e/data/src/LibriSpeech/test-clean/  358 MB（说话人 4446 的 100 条已建 manifest）
 ```
+

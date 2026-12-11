@@ -134,7 +134,7 @@ class A009Adapter:
 
     # ------------------------------------------------------------ UFP 缓存
     def ufp_path(self) -> str:
-        d = os.path.join(self.cfg.checkpoints, "a009")
+        d = os.path.join(self.cfg.cache, "a009")
         return os.path.join(
             d, f"ufp_s{self.cfg.enkidu_steps}_L{self.cfg.enkidu_frame_length}_n{self.cfg.enkidu_train_samples}.npz"
         )
@@ -215,7 +215,7 @@ class A009Adapter:
         if not hasattr(self, "_whisper") or self._whisper is None:
             from src.plugins.a001.adapter import _ensure_whisper_weights
 
-            root = os.path.join(self.cfg.checkpoints, "whisper")
+            root = os.path.join(self.cfg.cache, "whisper")
             _ensure_whisper_weights(self.cfg.whisper_model, root)
             self._whisper = whisper.load_model(self.cfg.whisper_model, device=self.device, download_root=root)
         with tempfile.TemporaryDirectory() as td:

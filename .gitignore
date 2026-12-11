@@ -27,3 +27,6 @@ __pycache__/
 *.err
 Thumbs.db
 desktop.ini
+
+# ¿ÉÐ´»º´æ£¨HF hub / whisper / UFP£©
+.cache/

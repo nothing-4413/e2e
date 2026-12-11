@@ -13,11 +13,17 @@ from dataclasses import dataclass, field, asdict
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 THIRD_PARTY = os.path.join(ROOT, "third_party", "E2E-VGuard")
 
-# 所有模型缓存都放进仓库内（沙箱/服务器上 ~/.cache 往往不可写，也必须能随仓库一起搬走）
-os.makedirs(os.path.join(ROOT, "checkpoints", "hf"), exist_ok=True)
-os.environ.setdefault("HF_HOME", os.path.join(ROOT, "checkpoints", "hf"))
-os.environ.setdefault("HUGGINGFACE_HUB_CACHE", os.path.join(ROOT, "checkpoints", "hf", "hub"))
-os.environ.setdefault("TORCH_HOME", os.path.join(ROOT, "checkpoints", "torch"))
+# 三类路径分开：
+#   checkpoints/  权重（可能被软链到 D 盘，运行时只读）
+#   .cache/       会被【写入】的缓存（HF hub / whisper / UFP），必须在可写卷上
+#   data/src/     数据集（可能被软链到 D 盘）
+# 之所以把缓存单独拆出来：Windows 上目录联接（junction）指向工作区之外时，
+# 沙箱/权限模型常常只允许读、不允许写，把可写缓存放回工作区内最稳。
+CACHE = os.environ.get("E2E_CACHE", os.path.join(ROOT, ".cache"))
+os.makedirs(os.path.join(CACHE, "hf"), exist_ok=True)
+os.environ.setdefault("HF_HOME", os.path.join(CACHE, "hf"))
+os.environ.setdefault("HUGGINGFACE_HUB_CACHE", os.path.join(CACHE, "hf", "hub"))
+os.environ.setdefault("TORCH_HOME", os.path.join(CACHE, "torch"))
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 
@@ -66,6 +72,7 @@ class Config:
     checkpoints: str = field(default_factory=lambda: os.path.join(ROOT, "checkpoints"))
     data: str = field(default_factory=lambda: os.path.join(ROOT, "data"))
     results: str = field(default_factory=lambda: os.path.join(ROOT, "results"))
+    cache: str = field(default_factory=lambda: CACHE)
 
     # ---- 论文 §4.1 明确给出的超参（不得改动）----
     epsilon_raw: int = 8          # ε = 8/255
