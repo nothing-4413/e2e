@@ -53,6 +53,7 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=CONFIG.enkidu_steps)
     ap.add_argument("--device", default=CONFIG.device)
     ap.add_argument("--levels", default="0.1,0.2,0.3,0.4,0.5,0.7,1.0")
+    ap.add_argument("--asv", default="ecapa", help="逗号分隔：ecapa,xvector,resnet（campplus/eres2net 待接）")
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
 
@@ -85,6 +86,14 @@ def main() -> int:
         ad.load()
         from src.core.metrics import SpeakerEmbedder
 
+        # 论文 Table 2/3 需要 5 个 ASV；这里按 --asv 加载（默认只用 ECAPA）
+        from src.core.asv import THRESHOLDS, get as get_asv
+
+        asv_names = [n.strip() for n in args.asv.split(",") if n.strip()]
+        asvs = {n: get_asv(n, ad.device) for n in asv_names}
+        primary = asv_names[0]
+        print(f"[asv] {asv_names} thresholds=" + ", ".join(f"{n}:{THRESHOLDS[n]}" for n in asv_names))
+
         emb = SpeakerEmbedder.get(device=ad.device, savedir=os.path.join(ROOT, "checkpoints", "ecapa"))
 
         train_audios = [load_audio(os.path.join(ROOT, r["path"]), sr=16000) for r in train_rows]
@@ -116,12 +125,15 @@ def main() -> int:
             e0 = emb.embed(x.wav, 16000)
             e1 = emb.embed(xp.wav, 16000)
             secs = _cos(e0, e1)
+            secs_by = {n: _cos(asvs[n].embed(x.wav), asvs[n].embed(xp.wav)) for n in asv_names}
             rec = {
                 "id": i, "path": r["path"], "dur": round(x.duration, 3),
                 "snr_db": _clean(meta["snr_db"]),
                 "stoi": _clean(stoi_score(x.wav, xp.wav, 16000)),
                 "secs": round(secs, 4),
                 "reject": bool(secs < CONFIG.asv_threshold),
+                "secs_asv": {n: round(v, 4) for n, v in secs_by.items()},
+                "reject_asv": {n: bool(secs_by[n] < THRESHOLDS[n]) for n in asv_names},
                 "wer": round(wer(ref, hyp), 4),
                 "rtc_gpu": round(meta["rtc"], 6),
                 "ref_text": ref.strip(), "prot_text": hyp.strip(),
@@ -191,6 +203,14 @@ def main() -> int:
                 "secs_in_domain": round(mean(in_domain), 4),
                 "spr_proxy": round(mean([1.0 if s["reject"] else 0.0 for s in samples]), 3),
                 "spr_proxy_in_domain": round(mean([1.0 if s < CONFIG.asv_threshold else 0.0 for s in in_domain]), 3),
+                # 每个 ASV 的拒绝率（**仍是代理**：没有 TTS 克隆，不是论文 Eq.4/5 的 SPR）
+                "spr_proxy_by_asv": {
+                    n: round(mean([1.0 if s["reject_asv"][n] else 0.0 for s in samples]), 3)
+                    for n in asv_names
+                },
+                "secs_by_asv": {
+                    n: round(mean([s["secs_asv"][n] for s in samples]), 4) for n in asv_names
+                },
                 "stoi": _clean(mean([s["stoi"] for s in samples])),
                 "snr_db": _clean(mean([s["snr_db"] for s in samples])),
                 "wer": round(mean([s["wer"] for s in samples]), 4),
