@@ -170,8 +170,14 @@ def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None
     for variant in variants:
         save_diff(run.dir, CONFIG.upstream, variant)
         cls = build_class(CONFIG.upstream, adapter.device, variant)
-        adapter._defender = cls(asr_name=CONFIG.asr_name, epsilon=CONFIG.epsilon(),
-                                max_items=CONFIG.epochs, device=adapter.device)
+        # 上游构造函数里按相对路径读 tts_models/configs/*.json，必须在 upstream 目录下构造
+        cwd = os.getcwd()
+        try:
+            os.chdir(CONFIG.upstream)
+            adapter._defender = cls(asr_name=CONFIG.asr_name, epsilon=CONFIG.epsilon(),
+                                    max_items=CONFIG.epochs, device=adapter.device)
+        finally:
+            os.chdir(cwd)
         sigs, texts = [], []
         for i, row in enumerate(rows):
             audio = _prepare(row["path"])
