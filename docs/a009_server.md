@@ -20,7 +20,9 @@
 |---|---|
 | LibriTTS（a001 用） | ✅ 100 条 4–8 s + 100 条 train-clean-100 抽样 |
 | LibriSpeech **test-clean spk 4446**（a009 主数据集） | ✅ 100 条 flac，`data/src/LibriSpeech/test-clean/4446` |
-| LibriSpeech train-clean-100 spk 4014（敏感性分析） | ✅ 100 条 flac |
+| LibriSpeech **train-clean-100 全量**（说话人池/敏感性） | ✅ 28,539 条 flac，6.3 GB |
+| **AISHELL-1**（Table 7 中文列） | ✅ 15.6 GB 已解包；单说话人 **S0002（365 条）**，抽 100 条 → `aishell_n100`（70/30，sha `a21709b3`） |
+| CommonVoice（法语） | ⏸ HF 上是 gated 仓库，需授权 token，待确认 |
 | manifest | ✅ `librispeech_spk4446_n100`（70/30）、`librispeech_train100_spk4014_n100` |
 | AISHELL / CommonVoice（Table 7 跨数据集） | ❌ 未下载（可选） |
 
