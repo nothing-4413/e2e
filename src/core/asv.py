@@ -37,6 +37,12 @@ SPEECHBRAIN = {
     "resnet": ("speechbrain/spkrec-resnet-voxceleb", "checkpoints/asv/resnet"),
 }
 
+# name -> ModelScope 模型 id（3D-Speaker 系）
+MODELSCOPE = {
+    "campplus": "iic/speech_campplus_sv_zh-cn_16k-common",
+    "eres2net": "iic/speech_eres2net_sv_zh-cn_16k-common",
+}
+
 
 class ASVModel:
     """统一的"取 embedding + 余弦相似度"接口。"""
@@ -52,10 +58,14 @@ class ASVModel:
     def load(self) -> "ASVModel":
         if self.model is not None:
             return self
+        if self.name in MODELSCOPE:
+            from modelscope.pipelines import pipeline
+
+            self.model = pipeline(task="speaker-verification", model=MODELSCOPE[self.name])
+            return self
         if self.name not in SPEECHBRAIN:
             raise NotImplementedError(
-                f"{self.name} 只有权重、还没接推理（需要 ModelScope/FunASR 的模型类）；"
-                f"当前可用：{list(SPEECHBRAIN)}"
+                f"{self.name} 没有可用后端；speechbrain={list(SPEECHBRAIN)} modelscope={list(MODELSCOPE)}"
             )
         import torch
         from speechbrain.inference.speaker import EncoderClassifier
@@ -73,6 +83,8 @@ class ASVModel:
         return self
 
     def embed(self, wav16: np.ndarray) -> np.ndarray:
+        if self.name in MODELSCOPE:
+            raise NotImplementedError(f"{self.name} 只提供 similarity()（ModelScope 管道）")
         import torch
 
         self.load()
@@ -82,6 +94,18 @@ class ASVModel:
         return emb.squeeze().detach().cpu().numpy()
 
     def similarity(self, wav_a: np.ndarray, wav_b: np.ndarray) -> float:
+        if self.name in MODELSCOPE:
+            import tempfile
+
+            import soundfile as sf
+
+            self.load()
+            with tempfile.TemporaryDirectory() as td:
+                pa, pb = os.path.join(td, "a.wav"), os.path.join(td, "b.wav")
+                sf.write(pa, np.asarray(wav_a, dtype=np.float32), 16000)
+                sf.write(pb, np.asarray(wav_b, dtype=np.float32), 16000)
+                out = self.model([pa, pb])
+            return float(out["score"] if isinstance(out, dict) else out)
         a, b = self.embed(wav_a), self.embed(wav_b)
         denom = (np.linalg.norm(a) * np.linalg.norm(b)) + 1e-8
         return float(np.dot(a, b) / denom)
@@ -108,4 +132,10 @@ def available(device: str = "cpu") -> list[str]:
             out.append(name)
         except Exception:  # noqa: BLE001
             continue
+    try:
+        import modelscope  # noqa: F401
+
+        out.extend(MODELSCOPE)  # 需要联网/缓存的模型，这里只声明可用性
+    except Exception:  # noqa: BLE001
+        pass
     return out

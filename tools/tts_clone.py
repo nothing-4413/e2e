@@ -27,7 +27,7 @@ sys.path.insert(0, ROOT)
 
 # key: (Coqui model id, 是否零样本)
 MODELS = {
-    "speedy_speech": ("tts_models/en/ljspeech/speedy_speech", False),
+    "speedy_speech": ("tts_models/en/ljspeech/speedy-speech", False),
     "fast_pitch": ("tts_models/en/ljspeech/fast_pitch", False),
     "your_tts": ("tts_models/multilingual/multi-dataset/your_tts", True),
     "glow_tts": ("tts_models/en/ljspeech/glow-tts", False),
@@ -49,11 +49,14 @@ def load(key: str):
         raise KeyError(f"unknown tts: {key}; 可选 {list(MODELS)}")
     if key in _CACHE:
         return _CACHE[key]
+    # 模型已随仓库交付（.cache/tts_models）；必须离线，否则 coqui 会去 HF 查元数据而卡住
+    os.environ.setdefault("TTS_HOME", _models_dir())
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
     from TTS.api import TTS  # noqa: PLC0415  （只有这个工具需要 coqui-tts）
 
     model_id, _ = MODELS[key]
-    tts = TTS(model_name=model_id, progress_bar=False, gpu=False,
-              model_dir=_models_dir())
+    tts = TTS(model_name=model_id, progress_bar=False, gpu=False)
     _CACHE[key] = tts
     return tts
 
@@ -77,12 +80,26 @@ def clone(key: str, text: str, ref_wav: str | None = None) -> tuple[np.ndarray, 
     return wav, sr, meta
 
 
+def _default_ref() -> str | None:
+    """给零样本模型（YourTTS）找一个参考音频。"""
+    import glob
+
+    for pat in ("data/src/LibriSpeech/test-clean/**/*.flac",
+                "third_party/E2E-VGuard/data/speakers_database/*.wav"):
+        hits = sorted(glob.glob(os.path.join(ROOT, pat), recursive=True))
+        if hits:
+            return hits[0]
+    return None
+
+
 def check() -> int:
     """准备阶段的环境自检：逐个加载 + 合成一句。"""
     ok = 0
+    ref = _default_ref()
+    phrase = "hello world, this is a longer sentence used to validate the text to speech model."
     for key in MODELS:
         try:
-            wav, sr, meta = clone(key, "hello world")
+            wav, sr, meta = clone(key, phrase, ref_wav=ref)
             print(f"OK   {key:14s} sr={sr} dur={meta['dur']}s zero_shot={meta['zero_shot']}")
             ok += 1
         except Exception as e:  # noqa: BLE001

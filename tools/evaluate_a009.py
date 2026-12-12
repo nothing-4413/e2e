@@ -125,7 +125,7 @@ def main() -> int:
             e0 = emb.embed(x.wav, 16000)
             e1 = emb.embed(xp.wav, 16000)
             secs = _cos(e0, e1)
-            secs_by = {n: _cos(asvs[n].embed(x.wav), asvs[n].embed(xp.wav)) for n in asv_names}
+            secs_by = {n: asvs[n].similarity(x.wav, xp.wav) for n in asv_names}
             rec = {
                 "id": i, "path": r["path"], "dur": round(x.duration, 3),
                 "snr_db": _clean(meta["snr_db"]),
