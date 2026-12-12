@@ -114,7 +114,20 @@ def main() -> int:
         }],
     })
     cfg_path = os.path.join(work, "config_finetune.json")
-    json.dump(cfg, open(cfg_path, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+    # 部分模型的 config.json 里有 NaN/Infinity，python 的 json.dump 会写成
+    # `NaN` 字面量（非严格 JSON），TTS 再用 json.load 读就会 JSONDecodeError
+    import math
+
+    def _clean(o):
+        if isinstance(o, dict):
+            return {k: _clean(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [_clean(v) for v in o]
+        if isinstance(o, float) and (math.isnan(o) or math.isinf(o)):
+            return None
+        return o
+
+    json.dump(_clean(cfg), open(cfg_path, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     print("config ->", cfg_path)
 
     cmd = [args.python, "-m", "TTS.bin.train_tts",

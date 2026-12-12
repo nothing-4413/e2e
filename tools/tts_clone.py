@@ -43,8 +43,26 @@ def _models_dir() -> str:
 _CACHE: dict[str, object] = {}
 
 
+def _override_paths(key: str) -> tuple[str, str] | None:
+    """微调后的权重覆盖：E2E_TTS_FINETUNED 指向 {"<key>": {"model_path","config_path"}}。"""
+    p = os.environ.get("E2E_TTS_FINETUNED", "")
+    if not p or not os.path.exists(p):
+        return None
+    try:
+        m = json.load(open(p, encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    it = m.get(key)
+    if not it:
+        return None
+    mp, cp = it.get("model_path"), it.get("config_path")
+    if mp and cp and os.path.exists(mp) and os.path.exists(cp):
+        return mp, cp
+    return None
+
+
 def load(key: str):
-    """加载（并缓存）一个 Coqui TTS。"""
+    """加载（并缓存）一个 Coqui TTS；有微调权重时优先用微调权重。"""
     if key not in MODELS:
         raise KeyError(f"unknown tts: {key}; 可选 {list(MODELS)}")
     if key in _CACHE:
@@ -56,7 +74,11 @@ def load(key: str):
     from TTS.api import TTS  # noqa: PLC0415  （只有这个工具需要 coqui-tts）
 
     model_id, _ = MODELS[key]
-    tts = TTS(model_name=model_id, progress_bar=False, gpu=False)
+    ov = _override_paths(key)
+    if ov:
+        tts = TTS(model_path=ov[0], config_path=ov[1], progress_bar=False, gpu=False)
+    else:
+        tts = TTS(model_name=model_id, progress_bar=False, gpu=False)
     _CACHE[key] = tts
     return tts
 
