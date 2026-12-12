@@ -101,6 +101,8 @@ def main() -> int:
         "num_loader_workers": 2,
         "epochs": args.epochs,
         "lr": args.lr,
+        # 70 条样本时默认 eval_split_size=0.1 会触发 "not enough samples" 断言
+        "eval_split_size": 0.05,
         "save_step": 1000,
         "print_step": 20,
         "datasets": [{
