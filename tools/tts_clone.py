@@ -108,6 +108,43 @@ def check() -> int:
     return 0 if ok else 1
 
 
+def batch(args) -> int:
+    """批量生成克隆音频：输出 <outdir>/<tts>/<idx>.wav（供主 venv 的 spr_dpr.py 读）。"""
+    import soundfile as sf
+    from src.core.io import read_manifest  # noqa: PLC0415
+
+    path = args.manifest if os.path.isabs(args.manifest) else os.path.join(
+        ROOT, "data", "manifests", f"{args.manifest}.jsonl")
+    rows = [r for r in read_manifest(path) if r.get("split", "test") == "test"]
+    if args.limit:
+        rows = rows[: args.limit]
+    texts = json.load(open(args.texts, encoding="utf-8")) if args.texts else {}
+    refs = {}
+    if args.ref_dir and os.path.isdir(args.ref_dir):
+        refs = {i: os.path.join(args.ref_dir, f"{i:02d}_protected.wav") for i in range(len(rows))}
+    keys = [k.strip() for k in args.tts.split(",") if k.strip()]
+    n = 0
+    for i, r in enumerate(rows):
+        text = texts.get(str(i)) or texts.get(os.path.splitext(os.path.basename(r["path"]))[0])
+        if not text:
+            print(f"[skip] {i} 没有文本")
+            continue
+        ref = refs.get(i)
+        for k in keys:
+            try:
+                wav, sr, _meta = clone(k, text, ref_wav=ref if MODELS[k][1] else None)
+            except Exception as e:  # noqa: BLE001
+                print(f"[fail] {k} #{i}: {type(e).__name__}: {e}")
+                continue
+            out = os.path.join(args.outdir, k, f"{i:02d}.wav")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            sf.write(out, wav, sr)
+            n += 1
+        print(f"[{i + 1}/{len(rows)}] {os.path.basename(r['path'])}")
+    print(f"generated {n} clones -> {args.outdir}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -116,6 +153,12 @@ def main() -> int:
     ap.add_argument("--text", default="hello world")
     ap.add_argument("--ref", default="")
     ap.add_argument("--out", default="")
+    ap.add_argument("--batch", action="store_true")
+    ap.add_argument("--manifest", default="")
+    ap.add_argument("--texts", default="", help="JSON：{行号: 文本}")
+    ap.add_argument("--outdir", default="")
+    ap.add_argument("--ref-dir", default="", help="受保护音频目录（<idx>_protected.wav）")
+    ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
     if args.list:
@@ -124,6 +167,8 @@ def main() -> int:
         return 0
     if args.check:
         return check()
+    if args.batch:
+        return batch(args)
 
     wav, sr, meta = clone(args.tts, args.text, args.ref or None)
     out = args.out or os.path.join(ROOT, "results", "cases", f"clone_{args.tts}.wav")
