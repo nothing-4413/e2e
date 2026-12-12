@@ -119,8 +119,17 @@ class A009Adapter:
 
         t0 = time.time()
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            real, imag = self.enkidu(tensors)
+        align = getattr(self.cfg, "enkidu_align", "upstream")
+        paper_meta: dict = {}
+        if align == "paper":
+            # 论文 Alg.1：U(0,1) 初始化、时序增广、L=Lfea+λLper、‖δ‖∞≤ε、FreqSmoother
+            from src.plugins.a009.paper_align import train_paper
+
+            real, imag, paper_meta = train_paper(
+                self.enkidu, tensors, eps=getattr(self.cfg, "enkidu_eps", None), quiet=False)
+        else:
+            with contextlib.redirect_stdout(buf):
+                real, imag = self.enkidu(tensors)
         elapsed = time.time() - t0
         self.noise = (real.to(self.device), imag.to(self.device))
         self.fit_meta = {
@@ -129,8 +138,10 @@ class A009Adapter:
             "steps": self.cfg.enkidu_steps,
             "frame_length": self.cfg.enkidu_frame_length,
             "noise_level": self.cfg.enkidu_noise_level,
+            "align": align,
             "float_range": round(float(real.abs().max()), 4),
             "log_tail": buf.getvalue().strip().splitlines()[-3:],
+            **paper_meta,
         }
         self.save_ufp()
         return self.fit_meta
@@ -141,8 +152,10 @@ class A009Adapter:
         # （2026-12-11 实际踩到：spk4014 的实验复用了 spk4446 训出的 UFP）。
         tag = getattr(self.cfg, "enkidu_ufp_tag", "") or ""
         suffix = f"_{tag}" if tag else ""
+        align = getattr(self.cfg, "enkidu_align", "upstream")
+        asfx = "_paper" if align == "paper" else ""
         return (f"ufp_s{self.cfg.enkidu_steps}_L{self.cfg.enkidu_frame_length}"
-                f"_n{self.cfg.enkidu_train_samples}{suffix}.npz")
+                f"_n{self.cfg.enkidu_train_samples}{suffix}{asfx}.npz")
 
     def ufp_path(self) -> str:
         """写入位置（.cache 是可写卷；checkpoints 随权重交付、只读）。"""
@@ -255,7 +268,12 @@ class A009Adapter:
         # GPU 上是异步 kernel：不同步的话计时只量到"发射"，不是墙钟
         _sync()
         t0 = time.perf_counter()
-        if self.cfg.enkidu_full_coverage:
+        if getattr(self.cfg, "enkidu_align", "upstream") == "paper":
+            from src.plugins.a009.paper_align import add_noise_paper
+
+            out = add_noise_paper(self.enkidu, wave.to(self.device), real, imag, lvl,
+                                  random_offset=False)
+        elif self.cfg.enkidu_full_coverage:
             out = self._add_noise_full(wave.to(self.device), real, imag, lvl, smooth)
         else:
             out = self.enkidu.add_noise(wave.to(self.device), real, imag,
