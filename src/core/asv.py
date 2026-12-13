@@ -28,6 +28,8 @@ THRESHOLDS = {
     "resnet": 0.3136,
     "campplus": 0.3770,
     "eres2net": 0.3950,
+    "campplus_zh": 0.3770,
+    "eres2net_zh": 0.3950,
 }
 
 # name -> (speechbrain repo id, 本地目录)
@@ -38,9 +40,13 @@ SPEECHBRAIN = {
 }
 
 # name -> ModelScope 模型 id（3D-Speaker 系）
+# 论文 Table 3 的 Train Set 是 **VoxCeleb**，所以用 3D-Speaker 官方发布的 VoxCeleb 版；
+# 早期误用了 200k 中文版（阈值在英文上失效），保留为 *_zh 别名以便对照。
 MODELSCOPE = {
-    "campplus": "iic/speech_campplus_sv_zh-cn_16k-common",
-    "eres2net": "iic/speech_eres2net_sv_zh-cn_16k-common",
+    "campplus": "damo/speech_campplus_sv_en_voxceleb_16k",
+    "eres2net": "damo/speech_eres2net_sv_en_voxceleb_16k",
+    "campplus_zh": "iic/speech_campplus_sv_zh-cn_16k-common",
+    "eres2net_zh": "iic/speech_eres2net_sv_zh-cn_16k-common",
 }
 
 
