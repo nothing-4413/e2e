@@ -40,15 +40,25 @@ class OpenAIWhisperASR:
 
     def __init__(self, model_path=None, device="cpu", utt_start_token="", utt_end_token="",
                  lang=None, batch_size=16, languages=None, fallback_lang=None, **kwargs):
-        import whisper
-
         pt = Path(model_path) if model_path else DEFAULT_PT
+        if not pt.is_absolute():
+            # 配置里的路径是相对 CWD 的（repo 根或它的父目录），按几种可能依次找
+            cands = [pt, ROOT / pt, ROOT.parent / pt, DEFAULT_PT.parent]
+            pt = next((c for c in cands if c.exists()), pt)
         if pt.is_dir():
-            cand = sorted(pt.glob("*.pt"))
-            pt = cand[0] if cand else DEFAULT_PT
+            preferred = pt / "large-v3.pt"
+            if preferred.exists():
+                pt = preferred
+            else:
+                cand = sorted(pt.glob("*.pt"))
+                pt = cand[0] if cand else DEFAULT_PT
         if not pt.exists():
             raise FileNotFoundError(f"whisper 权重不存在：{pt}")
-        self.model = whisper.load_model(str(pt), device="cpu" if "cpu" in str(device) else str(device))
+        # 15 GB 内存下，whisper-large-v3 + Toucan 同时常驻会 OOM：
+        # 延迟加载，并在每次数据集转写结束后释放（A090_KEEP_ASR=1 可关闭）
+        self._pt = pt
+        self.model = None
+        self.keep_asr = os.environ.get("A090_KEEP_ASR", "0") == "1"
         self.model_path = pt
         self.device = device
         self.utt_start_token = utt_start_token
@@ -59,20 +69,37 @@ class OpenAIWhisperASR:
         self.output = "text"
         self.suppress_tokens = []
 
+    def _ensure_model(self):
+        if self.model is None:
+            import whisper
+
+            self.model = whisper.load_model(str(self._pt),
+                                            device="cpu" if "cpu" in str(self.device) else str(self.device))
+        return self.model
+
+    def _release_model(self):
+        if self.keep_asr:
+            return
+        import gc
+
+        self.model = None
+        gc.collect()
+
     # ---- 单条
     def _one(self, audio):
         import numpy as np
 
+        model = self._ensure_model()
         if isinstance(audio, (str, Path)):
-            r = self.model.transcribe(str(audio), language=self.lang, task="transcribe")
+            r = model.transcribe(str(audio), language=self.lang, task="transcribe")
         elif isinstance(audio, dict) and "array" in audio:
-            r = self.model.transcribe(np.asarray(audio["array"], dtype=np.float32),
-                                      language=self.lang, task="transcribe")
+            r = model.transcribe(np.asarray(audio["array"], dtype=np.float32),
+                                 language=self.lang, task="transcribe")
         else:
             import soundfile as sf
 
             wav, _sr = sf.read(audio, dtype="float32")
-            r = self.model.transcribe(np.asarray(wav, dtype=np.float32), language=self.lang, task="transcribe")
+            r = model.transcribe(np.asarray(wav, dtype=np.float32), language=self.lang, task="transcribe")
         return r["text"].strip(), r.get("language", self.lang or "en")
 
     def recognize_speech_of_audio(self, audio_file):
@@ -84,19 +111,23 @@ class OpenAIWhisperASR:
         from anonymization.modules.text.text import Text
 
         texts = Text(is_phones=False)
-        items = audio_dataset.items() if hasattr(audio_dataset, "items") else audio_dataset
-        for it in items:
-            if isinstance(it, dict):
-                utt = it.get("utt") or it.get("utterance")
-                spk = it.get("spk") or it.get("speaker")
-                audio = it.get("audio") or it.get("wav") or it.get("path")
-            else:
-                utt, audio, spk = (list(it) + [None, None, None])[:3]
-            text, _ = self._one(audio)
+        # 仓库的 ASRDataset 暴露 .utterances = [(utt, spk, wav_path), ...]
+        if hasattr(audio_dataset, "utterances"):
+            items = [(u, s, p) for (u, s, p) in audio_dataset.utterances]
+        else:
+            items = []
+            for it in audio_dataset:
+                if isinstance(it, dict):
+                    items.append((it.get("utt"), it.get("spk"), it.get("raw")))
+                else:
+                    items.append(tuple(it))
+        for utt, spk, payload in items:
+            text, _ = self._one(payload)
             texts.add_instance(sentence=f"{self.utt_start_token}{text}{self.utt_end_token}",
                                utterance=str(utt), speaker=str(spk))
         if save_intermediate and out_dir is not None:
             texts.save_text(out_dir=out_dir, add_suffix=f"_{job_id}" if job_id is not None else None)
+        self._release_model()
         return texts
 
 
