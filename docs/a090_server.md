@@ -68,8 +68,10 @@ config 里 `root_dir: ..`，即 **repo 的父目录**：
 
 | 问题 | 说明 |
 |---|---|
-| **多数据集连续跑 OOM** | whisper-large-v3 + Toucan 同时常驻 ≈ 12.5 GB → 被内核杀。单数据集正常；正解是"两段式"（先独立进程算完 ASR 文本，再跑 pipeline 且跳过 ASR 模型构建） |
-| 最小 VPC 目录不含 `trials` | `run_evaluation.py` 需要 VPC 的 trials 文件；当前用自写 `tools/a090_eval.py` 验证指标代码 |
+| **多数据集连续跑 OOM** | whisper-large-v3 + Toucan 同时常驻 ≈ 12.5 GB → 被内核杀。**解法已实现**：`a090_precompute_asr.py`（只跑 whisper）+ `A090_SKIP_ASR=1` 跑 pipeline（只跑 Toucan） |
+| **run_evaluation 的 EER=nan** | 评测流程已跑通（产出 `exp/vpc/asv_anon/cosine_out/*/scores`），但 toy 数据的 trials 只有 target 对，EER 无定义；需要真实 VPC trials |
+| 最小 VPC 目录不含 `trials` | 已在 `build_a090_mini_vpc.py` 补 `enrolls`/`trials`/`utt2dur` |
+| VCTK `common/diverse` | 只对 `vctk_dev_trials_f_all` 生成成功（其余 `_all` 未产出，因为 pipeline 在 VCTK 分支中断） |
 | SEAME / MIAMI | **需授权**（LDC2015S04 付费、Bangor MIAMI 需注册）→ Table 3 当前不可复现 |
 | VCTK | 约 11 GB 压缩 + 11 GB 解压，磁盘不足暂缓 |
 | B2 / SSL 基线 | 需另找 VPC 官方代码/权重（未开始） |
