@@ -81,12 +81,12 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 | **公共** | 全量环境体检 + 单元测试 | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/check_env.py` & `pytest -q tests` | ✅ 已通过（`26 PASS / 0 FAIL`） |
 | **a001** | 单条/小批保护 + 指标 + 断点续跑 | `/opt/e2e-venv/bin/python tools/evaluate.py --exp paper_table --manifest libritts_train100_80_20_test --limit 2` | ✅ 已通过 |
 | **a001** | GSV 克隆权重/路径三段式 `--dry-run` | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/clone_tts.py --tts gsv --run <run_dir> --manifest libritts_train100_80_20_test --dry-run` | ✅ 已通过 |
-| **a001** | GSV 1 条真实 CPU 推理 + Whisper/ECAPA | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/clone_tts.py --tts gsv --run <run_dir> --manifest libritts_train100_80_20_test --limit 1 --whisper-model medium` | 🔄 排队验证中 |
+| **a001** | GSV 1 条真实 CPU 推理 + Whisper/ECAPA | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/clone_tts.py --tts gsv --run <run_dir> --manifest libritts_train100_80_20_test --limit 1 --whisper-model medium` | ✅ 已通过（三段式防 OOM，47s） |
 | **a009** | 5 ASV EER 阈值标定（短句池） | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/calibrate_asv_thresholds.py --asv ecapa,xvector,resnet,campplus,eres2net --out results/asv_thresholds_calibrated.json` | ✅ 已通过 |
 | **a009** | 三语数据校验 + 6 TTS 推理 + 5 ASV SPR/DPR + DNSMOS + Whisper | `bash deploy/run_a009_real_ufp.sh paper 40`（分进程跑 Whisper 防 OOM） | ✅ 已通过 |
 | **a090** | VPC Kaldi（全量/快速）+ MIAMI 西英混说结构校验 | `/opt/e2e-a090-venv/bin/python tools/build_a090_vpc_kaldi.py --out /opt/e2e/third_party/data/vpc_data --validate` | ✅ 已通过 |
 | **a090** | GANmulti 两段式匿名化（ASR 预计算 + 合成） | `a090_precompute_asr.py` → `A090_SKIP_ASR=1 run_a090_anon.py` | ✅ 已通过 |
-| **a090** | `vpc_data_fast` B2 基线 + 官方 `run_a090_eval.py --step asv` 真实非 NaN EER | `tools/a090_b2_baseline.py --vpc-data .../vpc_data_fast` → `tools/run_a090_eval.py --config deploy/a090_eval_vpc.yaml --step asv` | 🔄 运行验证中 |
+| **a090** | `vpc_data_fast` B2 基线 + 官方 `run_a090_eval.py --step asv` 真实非 NaN EER | `tools/a090_b2_baseline.py --vpc-data .../vpc_data_fast` → `tools/run_a090_eval.py --config deploy/a090_eval_vpc.yaml --step asv` | ✅ 已通过（36 行全有限 EER，0 NaN） |
 
 ---
 
