@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = "/opt/e2e-repro"
+sys.path.insert(0, ROOT)
 ASV_DIR = "/opt/e2e/checkpoints/a090/asv_orig/exp/asv_orig"
 WHISPER_PT = os.path.join(ROOT, "checkpoints/whisper/large-v3.pt")
 
@@ -122,18 +123,24 @@ def main() -> int:
             if args.limit:
                 trials = trials[: args.limit]
             scores, labels = [], []
+            skipped = 0
             for spk, utt, lab in trials:
                 if spk not in spk2enr or utt not in tr_wav:
+                    skipped += 1
                     continue
                 try:
                     s = cosine(embed(asv, enr_wav[spk2enr[spk]]), embed(asv, tr_wav[utt]))
-                except Exception:  # noqa: BLE001
+                except Exception as e:  # noqa: BLE001
+                    skipped += 1
+                    print(f"  [warn] {utt}: {type(e).__name__}: {e}")
                     continue
                 scores.append(s)
                 labels.append(lab)
             if scores:
-                print(f"{args.dataset}/{trials_name}{suf}: n={len(scores)} "
+                print(f"{args.dataset}/{trials_name}{suf}: n={len(scores)} skipped={skipped} "
                       f"EER={compute_eer(scores, labels):.2f}%")
+            else:
+                print(f"{args.dataset}/{trials_name}{suf}: 没有可用 trials（skipped={skipped}）")
 
     else:
         import whisper
