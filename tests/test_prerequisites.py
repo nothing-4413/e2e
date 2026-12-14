@@ -259,3 +259,49 @@ def test_a001_merge_shards_and_mismatch_guard(tmp_path):
     }), encoding="utf-8")
     with pytest.raises(ValueError):
         merge_runs([str(r1), str(r3)])
+
+
+def test_a090_csdialogue_kaldi_builder(tmp_path):
+    """验证 BAAI/CS-Dialogue Kaldi 组织器：标签清理、en/zh/cs 拆分、性别独立 target/nontarget trials。"""
+    import numpy as np
+    import soundfile as sf
+    from tools.build_a090_csdialogue_kaldi import build, clean_csdialogue_text, validate_kaldi_root
+
+    assert clean_csdialogue_text("啊，你好 <SPK/> hello <FIL/> world") == "啊，你好 hello world"
+
+    raw = tmp_path / "raw"
+    (raw / "index" / "meta").mkdir(parents=True)
+    (raw / "index" / "test").mkdir(parents=True)
+    wav_dir = raw / "extracted" / "short_wav" / "WAVE" / "C0"
+    wav_dir.mkdir(parents=True)
+
+    sr = 16000
+    sig = np.zeros(sr * 2, dtype=np.float32)  # 2.0s > min_dur(1.5s)
+    meta_lines = ["Speaker ID\tGender\tAge\tRegion\tDevice\tTopic\tWAVE ID\tTAG\tSCRIPT\n"]
+    scp_lines = []
+    txt_lines = []
+    speakers = [("0001", "F"), ("0002", "F"), ("0003", "M"), ("0004", "M")]
+    tags = [("<EN>", "Hello world"), ("<CN>", "你好世界"), ("<MIX>", "Hello 你好 <FIL/>")]
+
+    for spk, g in speakers:
+        for t_idx, (tag, script) in enumerate(tags):
+            for u in range(4):
+                uid = f"ZH-CN_U{spk}_S0_{t_idx}_{u}"
+                rel = f"short_wav/WAVE/C0/{uid}.wav"
+                sf.write(str(raw / "extracted" / rel), sig, sr)
+                meta_lines.append(f"{spk}\t{g}\t25\tBeijing\tAndroid\ttopic\t{uid}.wav\t{tag}\t{script}\n")
+                scp_lines.append(f"{uid} {rel}\n")
+                txt_lines.append(f"{uid} {script}\n")
+
+    (raw / "index" / "meta" / "Information_Index.txt").write_text("".join(meta_lines), encoding="utf-8")
+    (raw / "index" / "test" / "wav.scp").write_text("".join(scp_lines), encoding="utf-8")
+    (raw / "index" / "test" / "text").write_text("".join(txt_lines), encoding="utf-8")
+
+    out_kaldi = tmp_path / "kaldi"
+    manifest = build(raw, out_kaldi, splits=("test",), langs=("en", "zh", "cs"), min_dur=1.5, enroll_utts=2)
+    assert manifest["missing_wavs"] == 0
+    assert validate_kaldi_root(out_kaldi) == []
+    for lg in ("en", "zh", "cs"):
+        for sub in ("enrolls", "trials_f", "trials_m"):
+            assert (out_kaldi / f"csdialogue-{lg}_test_{sub}" / "wav.scp").is_file()
+

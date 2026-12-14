@@ -11,7 +11,7 @@
 | 论文 | NeurIPS 2025，[arXiv:2511.07099](https://arxiv.org/abs/2511.07099) | ACM MM 2025，[arXiv:2507.12932](https://arxiv.org/abs/2507.12932) | Interspeech 2025（`meyer25_interspeech`） |
 | 机制 | 免训练，逐条音频 500 步波形域对抗扰动 | 单说话人 70 条训通用频域扰动 UFP + 30 条实时叠加 | ASR → GAN 伪声纹 → 多语种 TTS 重合成（GANmulti）+ B2 基线 |
 | 实时性 | 慢（逐条反传，不可实时） | **实时（RTC < 0.001）** | 级联重合成（两段式防 OOM） |
-| 复现前提 | ✅ 环境 / 全量数据 / 权重 / 评测全就绪（全量 6,647 条需 GPU） | ✅ 环境 / 三语数据 / 6 TTS + 5 ASV / 论文对齐模式全就绪 | ✅ VPC（VCTK + Libri）+ **MIAMI 西英混说** + B2/GANmulti 全就绪（仅缺付费 SEAME） |
+| 复现前提 | ✅ 环境 / 全量数据 / 权重 / 评测全就绪（全量 6,647 条需 GPU） | ✅ 环境 / 三语数据 / 6 TTS + 5 ASV / 论文对齐模式全就绪 | ✅ VPC（VCTK + Libri）+ **MIAMI 西英混说** + **CS-Dialogue 中英混说（SEAME 开源替代）** + B2/GANmulti 全就绪 |
 
 ---
 
@@ -21,7 +21,7 @@
 | --- | --- | --- | --- |
 | **a001** | `/opt/e2e-venv`（Py3.10 + torch 2.3 + Linux **PESQ** + Whisper medium/large-v3 + VITS/GSV/StyleTTS2/CosyVoice/WavLM/wav2vec2/ECAPA/DNSMOS） | LibriTTS `train-clean-100` 全量 80/20（测试 **6,647** 条）、CMU ARCTIC（6,798 条）、THCHS30（26,776 条） | `src/plugins/a001/adapter.py`、`tools/evaluate.py`（断点续跑/消融/信道矩阵）、`tools/clone_tts.py`（GSV 三段式防 OOM）、`tools/merge_a001_shards.py`（4090 分片合并） |
 | **a009** | `/opt/e2e-venv` + `/opt/e2e-tts-venv`（Coqui **TTS 0.22.0**）；6 TTS（5 个 LJSpeech 微调 + YourTTS 零样本，含 Glow-TTS/神经声码器挂载修复）+ 5 VoxCeleb ASV（ECAPA/X-Vector/ResNet/Cam++/ERes2Net）+ DNSMOS | **英文**：LibriSpeech spk4446（70/30，`librispeech_spk4446_aligned100.jsonl`）+ `train-clean-100` 池；**中文**：AISHELL-1 S0002（`aishell_n100.jsonl`）；**法语**：CommonVoice 26.0 fr-FR（`commonvoice_fr_n100.jsonl`） | `src/plugins/a009/paper_align.py`（论文 Alg.1/2 对齐模式）、`tools/evaluate_a009.py`（落盘受保护音 + PESQ/CER/STOI/WER/SECS/RTC）、`tools/tts_clone.py`、`tools/spr_dpr.py`（双口径）、`tools/calibrate_asv_thresholds.py`、`deploy/run_a009_real_ufp.sh` |
-| **a090** | `/opt/e2e-a090-venv`（torch 2.3 + `speechbrain==1.0.0` + `espnet` + `pyloudnorm` + `espeak-ng 1.50` + `dragonmapper` + `codeswitch-spaeng-lid-lince`）；ToucanTTS v3 + Vocoder + GAN + VPC `asv_orig` + 本地 Whisper-large-v3 shim | **Table 2（VPC）**：VCTK 44,455 条 + LibriSpeech 已通过 `build_a090_vpc_kaldi.py --validate`（含 `vpc_data` 全量版与 `vpc_data_fast` 快速版）；**Table 3（MIAMI 西英混说）**：41 组人工标注双声道录音已通过上游 `prepare_miami.py`（34 说话人，9 个 Kaldi 目录） | `tools/a090_asr_shim.py`、`tools/a090_precompute_asr.py` + `tools/run_a090_anon.py`（两段式防 15 GB OOM）、`tools/run_a090_eval.py` + `deploy/a090_eval_vpc.yaml`、`tools/a090_b2_baseline.py`（VPC B2 McAdams 基线）、`tools/a090_eval_eer.py` |
+| **a090** | `/opt/e2e-a090-venv`（torch 2.3 + `speechbrain==1.0.0` + `espnet` + `pyloudnorm` + `espeak-ng 1.50` + `dragonmapper` + `codeswitch-spaeng-lid-lince`）；ToucanTTS v3 + Vocoder + GAN + VPC `asv_orig` + 本地 Whisper-large-v3 shim | **Table 2（VPC）**：VCTK 44,455 条 + LibriSpeech（全量 `vpc_data` 与快速 `vpc_data_fast`）；**Table 3（双语码转换全覆盖）**：**Bangor MIAMI 西英混说**（41 组双声道 / 34 人 / 9 Kaldi 目录）+ **`BAAI/CS-Dialogue` 中英混说**（SEAME 开源替代，60 人 / 12,443 条 `dev+test` / 18 Kaldi 目录，全量与快速版均已校验） | `tools/a090_asr_shim.py`、`tools/a090_precompute_asr.py` + `tools/run_a090_anon.py`（两段式防 OOM）、`tools/run_a090_eval.py` + `deploy/a090_eval_{vpc,csdialogue}.yaml`、`tools/build_a090_{vpc,csdialogue}_kaldi.py`、`tools/a090_b2_baseline.py`、`tools/a090_eval_eer.py` |
 
 > **关键原则**：三个上游官方仓库（`third_party/{E2E-VGuard, Enkidu, speaker-anonymization}`）**零修改**，所有兼容垫片、论文对齐模式与 OOM 防护全部放在 `src/` 与 `tools/` 外层。
 
@@ -86,7 +86,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 | **a009** | 三语数据校验 + 6 TTS 推理 + 5 ASV SPR/DPR + DNSMOS + Whisper | `bash deploy/run_a009_real_ufp.sh paper 40`（分进程跑 Whisper 防 OOM） | ✅ 已通过 |
 | **a090** | VPC Kaldi（全量/快速）+ MIAMI 西英混说结构校验 | `/opt/e2e-a090-venv/bin/python tools/build_a090_vpc_kaldi.py --out /opt/e2e/third_party/data/vpc_data --validate` | ✅ 已通过 |
 | **a090** | GANmulti 两段式匿名化（ASR 预计算 + 合成） | `a090_precompute_asr.py` → `A090_SKIP_ASR=1 run_a090_anon.py` | ✅ 已通过 |
-| **a090** | `vpc_data_fast` B2 基线 + 官方 `run_a090_eval.py --step asv` 真实非 NaN EER | `tools/a090_b2_baseline.py --vpc-data .../vpc_data_fast` → `tools/run_a090_eval.py --config deploy/a090_eval_vpc.yaml --step asv` | ✅ 已通过（36 行全有限 EER，0 NaN） |
+| **a090** | `vpc_data_fast` / `csdialogue_fast` B2 基线 + 官方 `run_a090_eval.py --step asv` 真实非 NaN EER | `tools/a090_b2_baseline.py` → `tools/run_a090_eval.py --config deploy/a090_eval_{vpc,csdialogue}.yaml --step asv` | ✅ 已通过（VPC 36 行 + CS-Dialogue 18 行全有限 EER，0 NaN） |
 
 ---
 
@@ -99,8 +99,8 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 | **a001 权重** | VITS / GPT-SoVITS（+ cnhubert + RoBERTa）/ StyleTTS2 / CosyVoice / WavLM / wav2vec2 / ECAPA / Whisper / DNSMOS | `python tasks.py pull-weights` + `tools/download_data.py`；国内建议 `HF_ENDPOINT=https://hf-mirror.com`；VITS 走 Google Drive |
 | **a009 权重** | Coqui 6 TTS（Speedy-Speech / FastPitch / Glow-TTS / Tacotron2-DDC / Tacotron2-DCA / YourTTS）+ 5 VoxCeleb ASV（SpeechBrain + ModelScope `damo/speech_*_sv_en_voxceleb_16k`） | `tools/fetch_coqui_models.py` + `tools/fix_yourtts_config.py`；`tools/tts_finetune.py` 在受害者 70 条上微调 5 个单说话人模型 |
 | **a090 权重** | `ToucanTTS_Meta.pt` / `Vocoder.pt` / `embedding_gan.pt` / VPC `asv_orig` / `spkrec-ecapa-voxceleb` / `codeswitch-spaeng-lid-lince` / 复用本地 `whisper/large-v3.pt` | `tools/fetch_a090_models.py` + `tools/fetch_toucan.py` |
-| **公开语料** | LibriTTS、LibriSpeech、VCTK（hf-mirror `arampacha/vctk_22kHz`）、CMU ARCTIC、THCHS30、AISHELL-1 | `tools/download_data.py`、`tools/fetch_{arctic,aishell,vctk}.py` |
-| **需免费注册/授权语料** | CommonVoice 26.0 法语（Mozilla Data Collective CC0）、Bangor MIAMI（TalkBank 免费学术账号）、SEAME（LDC2015S04 付费） | 分别由 `tools/build_commonvoice_manifest.py` 与上游 `prepare_miami.py` / `prepare_seame.py` 整理 |
+| **公开语料** | LibriTTS、LibriSpeech、VCTK（hf-mirror `arampacha/vctk_22kHz`）、CMU ARCTIC、THCHS30、AISHELL-1、**`BAAI/CS-Dialogue`**（hf-mirror，中英混说开源替代 SEAME，CC-BY-NC-SA-4.0） | `tools/download_data.py`、`tools/fetch_{arctic,aishell,vctk}.py`、`tools/build_a090_csdialogue_kaldi.py` |
+| **需免费注册/授权语料** | CommonVoice 26.0 法语（Mozilla Data Collective CC0）、Bangor MIAMI（TalkBank 免费学术账号）；原论文 SEAME（LDC2015S04 付费）已由开源 `BAAI/CS-Dialogue` 替代 | 分别由 `tools/build_commonvoice_manifest.py`、上游 `prepare_miami.py` 与 `tools/build_a090_csdialogue_kaldi.py` 整理 |
 
 权重完整性校验：`python tools/check_weights.py`。
 
@@ -118,6 +118,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 | **a009** 真实 UFP 端到端一键流水线 | `bash deploy/run_a009_real_ufp.sh paper 40` |
 | **a009** 单步 UFP / 克隆 / SPR-DPR / DNSMOS | `tools/evaluate_a009.py`、`tools/tts_clone.py --batch`、`tools/spr_dpr.py --thresholds ...`、`tools/mos_proxy.py --dir ...` |
 | **a090** 组织并校验 VPC Kaldi（VCTK + Libri） | `python tools/build_a090_vpc_kaldi.py --out third_party/data/vpc_data --full`（快速版去掉 `--full`；`--validate` 仅校验） |
+| **a090** 组织并校验 CS-Dialogue Kaldi（中英混说） | `python tools/build_a090_csdialogue_kaldi.py --raw-dir third_party/data/cs_dialogue_raw --out third_party/data/csdialogue/kaldi --full`（快速版去掉 `--full`） |
 | **a090** B2（McAdams）基线 | `python tools/a090_b2_baseline.py --vpc-data third_party/data/vpc_data_fast --out-formatted third_party/results/vpc/formatted_data/b2` |
 | **a090** GANmulti 两段式匿名化（防 15 GB OOM） | `python tools/a090_precompute_asr.py --config anon/anon_ims_sttts_vpc.yaml` → `A090_SKIP_ASR=1 python tools/run_a090_anon.py --config anon/anon_ims_sttts_vpc.yaml` |
 | **a090** 两段式官方评测（ASV 与 Whisper 分进程） | `python tools/run_a090_eval.py --config deploy/a090_eval_vpc.yaml --step asv` / `--step asr` |
@@ -146,7 +147,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 ## 6. 已知约束与边界（复现报告声明项）
 
 1. **硬件算力**：当前测试机为华为云 8 vCPU / 15 GB 无 GPU；a001 全量 6,647 条测试集需租用 RTX 4090（~181 GPU 小时）或按 80/20 协议确定性抽样；15 GB 内存下严禁将 Whisper-large-v3 与 Toucan / GSV / 多 ASV 同时常驻，需走两段式脚本。
-2. **受限数据**：a090 Table 3 的 **SEAME（LDC2015S04）** 需付费 LDC 授权，若无法获取则以 VPC（Table 2）+ **Bangor MIAMI**（Table 3 西英混说）为主。
+2. **受限数据替代**：a090 Table 3 原论文的 **SEAME（LDC2015S04）** 为付费商业授权语料，已采用 NeurIPS 2026 开源中英混说对话语料 **`BAAI/CS-Dialogue`（CC-BY-NC-SA-4.0）** 作为等口径替代（同样按 `en / zh / cs` + 男女独立 trials 组织），与已就绪的 **VPC（Table 2）** 及 **Bangor MIAMI（Table 3 西英混说）** 共同完整覆盖单语与双语码转换评测。
 3. **非训练基线范围**：a001 Table 1 六列需微调 6 个外部 TTS、主观测评（人类 MOS）无被试，用 DNSMOS P.835 + PESQ + STOI 作为客观质量代理；a090 当前已内置 **B2** 与 **GANmulti**（SSL 基线待按需接入）。
 
 ---
