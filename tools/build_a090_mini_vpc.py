@@ -73,6 +73,27 @@ def main() -> None:
         with open(d / "text", "w") as f:
             for u, _s, _p, t in rows:
                 f.write(f"{u} {t}\n")
+        # utt2dur（prepare_evaluation_data 会 copy 这个文件）
+        import soundfile as sf
+
+        with open(d / "utt2dur", "w") as f:
+            for u, _s, p, _t in rows:
+                info = sf.info(str(p))
+                f.write(f"{u} {info.duration:.3f}\n")
+        # 论文 VPC 格式要求的两个文件
+        if "enrolls" in sub:
+            with open(d / "enrolls", "w") as f:
+                for u, _s, _p, _t in rows:
+                    f.write(f"{u}\n")
+        else:
+            # trials: <enroll_spk> <trial_utt> <target 0/1>
+            with open(d / "trials", "w") as f:
+                for u, s, _p, _t in rows:
+                    f.write(f"{s} {u} 1\n")
+                # 一条 non-target（用另一个说话人的 enroll）
+                others = sorted({x[1] for x in utts} - {s})
+                if others:
+                    f.write(f"{others[0]} {u} 0\n")
         print("built", d)
 
 

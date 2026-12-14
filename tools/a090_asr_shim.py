@@ -121,12 +121,31 @@ class OpenAIWhisperASR:
                     items.append((it.get("utt"), it.get("spk"), it.get("raw")))
                 else:
                     items.append(tuple(it))
+        rows = []
         for utt, spk, payload in items:
             text, _ = self._one(payload)
-            texts.add_instance(sentence=f"{self.utt_start_token}{text}{self.utt_end_token}",
-                               utterance=str(utt), speaker=str(spk))
-        if save_intermediate and out_dir is not None:
-            texts.save_text(out_dir=out_dir, add_suffix=f"_{job_id}" if job_id is not None else None)
+            rows.append((str(utt), str(spk), f"{self.utt_start_token}{text.strip()}{self.utt_end_token}"))
+
+        # 直接写 kaldi 格式，避免依赖 Text 类的内部顺序（之前出现过 text/utt2spk 键错位）
+        from pathlib import Path as _P
+
+        out = _P(out_dir) if out_dir is not None else None
+        if save_intermediate and out is not None:
+            out.mkdir(parents=True, exist_ok=True)
+            suffix = f"_{job_id}" if job_id is not None else ""
+            with open(out / f"text{suffix}", "w", encoding="utf-8") as f:
+                for utt, _spk, sent in rows:
+                    f.write(f"{utt} {sent}\n")
+            with open(out / f"utt2spk{suffix}", "w", encoding="utf-8") as f:
+                for utt, spk, _sent in rows:
+                    f.write(f"{utt} {spk}\n")
+
+        # 返回一个最小的 Text 兼容对象（pipeline 只用到 len/遍历/合并）
+        from anonymization.modules.text.text import Text
+
+        texts = Text(is_phones=False)
+        texts.add_instances(sentences=[r[2] for r in rows], utterances=[r[0] for r in rows],
+                            speakers=[r[1] for r in rows])
         self._release_model()
         return texts
 

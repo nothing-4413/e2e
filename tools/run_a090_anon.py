@@ -22,6 +22,28 @@ import tools.a090_asr_shim as shim  # noqa: E402
 
 shim.install()
 
+if os.environ.get("A090_SKIP_ASR") == "1":
+    # 阶段 2：文本已由 a090_precompute_asr.py 算好，这里不创建 ASR 模型（省 4–6 GB 内存）
+    from anonymization.modules.text import speech_recognition as _sr
+
+    class _StubASR:
+        output = "text"
+        suppress_tokens = []
+        lang = None
+        cs_languages = None
+        fallback_lang = "en"
+        utt_start_token = ""
+        utt_end_token = ""
+
+        def recognize_speech_of_dataset(self, *a, **k):
+            raise RuntimeError("ASR disabled (A090_SKIP_ASR=1)")
+
+        def recognize_speech_of_audio(self, *a, **k):
+            raise RuntimeError("ASR disabled (A090_SKIP_ASR=1)")
+
+    _sr.SpeechRecognition._create_model_instance = lambda self, hparams, device: _StubASR()
+    print("[a090] ASR disabled (precomputed texts)")
+
 argv = sys.argv[1:]
 if "--config" not in argv:
     argv = ["--config", "anon_ims_sttts_vpc.yaml"] + argv
