@@ -75,10 +75,11 @@ def load(key: str):
 
     model_id, _ = MODELS[key]
     ov = _override_paths(key)
+    # 始终先按 model_name 初始化，以自动挂载配套神经声码器（HiFi-GAN/MelGAN）并初始化
+    # is_multi_lingual 等属性；若有微调权重再热替换声学模型 checkpoint（避免退化到 Griffin-Lim）
+    tts = TTS(model_name=model_id, progress_bar=False, gpu=False)
     if ov:
-        tts = TTS(model_path=ov[0], config_path=ov[1], progress_bar=False, gpu=False)
-    else:
-        tts = TTS(model_name=model_id, progress_bar=False, gpu=False)
+        tts.synthesizer.tts_model.load_checkpoint(tts.synthesizer.tts_config, ov[0], eval=True)
     _CACHE[key] = tts
     return tts
 
