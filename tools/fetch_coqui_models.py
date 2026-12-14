@@ -84,6 +84,10 @@ def download(url: str, dest_zip: str, attempts: int = 6) -> None:
                 if r.status_code not in (200, 206):
                     raise RuntimeError(f"HTTP {r.status_code}")
                 total = have + int(r.headers.get("content-length") or 0)
+                # 服务端若忽略 Range 返回 200（整文件），必须从头写，否则会拼出坏 zip
+                if r.status_code == 200 and have:
+                    have = 0
+                    total = int(r.headers.get("content-length") or 0)
                 mode = "ab" if have else "wb"
                 with open(dest_zip, mode) as f:
                     done = have

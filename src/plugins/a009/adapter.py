@@ -302,7 +302,7 @@ class A009Adapter:
             raise RuntimeError("a009 需要先 fit()（训练通用扰动），再 protect()")
         return self.apply(audio, **kw)
 
-    def transcribe(self, audio: Audio, engine: str = "whisper") -> str:
+    def transcribe(self, audio: Audio, engine: str = "whisper", language: str = "en") -> str:
         """Enkidu 的保护目标是"克隆不出本人"，不改语义，所以转写用于验证可懂度。"""
         import torch  # noqa: F401
         import tempfile
@@ -326,7 +326,7 @@ class A009Adapter:
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "x.wav")
             save_audio(p, audio)
-            return self._whisper.transcribe(p, language="en")["text"]
+            return self._whisper.transcribe(p, language=language)["text"]
 
     def describe(self) -> dict:
         return {

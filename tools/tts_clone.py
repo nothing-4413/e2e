@@ -83,7 +83,7 @@ def load(key: str):
     return tts
 
 
-def clone(key: str, text: str, ref_wav: str | None = None) -> tuple[np.ndarray, int, dict]:
+def clone(key: str, text: str, ref_wav: str | None = None, language: str = "en") -> tuple[np.ndarray, int, dict]:
     """合成一条克隆音，返回 (wav_float32, sr, meta)。"""
     model_id, zero_shot = MODELS[key]
     tts = load(key)
@@ -92,7 +92,9 @@ def clone(key: str, text: str, ref_wav: str | None = None) -> tuple[np.ndarray, 
         if not ref_wav:
             raise ValueError(f"{key} 是零样本模型，必须给 ref_wav")
         kwargs["speaker_wav"] = ref_wav
-        kwargs["language"] = "en"
+        # YourTTS 语言码为 en / fr-fr / pt-br
+        lang_map = {"en": "en", "fr": "fr-fr", "fr-fr": "fr-fr", "pt": "pt-br", "pt-br": "pt-br"}
+        kwargs["language"] = lang_map.get(language.lower(), "en")
     out = tts.tts(**kwargs)
     wav = np.asarray(out, dtype=np.float32).reshape(-1)
     sr = int(tts.synthesizer.output_sample_rate)
@@ -130,6 +132,24 @@ def check() -> int:
     return 0 if ok else 1
 
 
+def _transcript_from_disk(audio_rel_or_abs: str) -> str:
+    """当 --texts 未提供或不含该条时，自动从 LibriSpeech *.trans.txt / 同名 .txt 读取参考文本。"""
+    import glob
+
+    full = audio_rel_or_abs if os.path.isabs(audio_rel_or_abs) else os.path.join(ROOT, audio_rel_or_abs)
+    chap = os.path.dirname(full)
+    base = os.path.splitext(os.path.basename(full))[0]
+    for tf in glob.glob(os.path.join(chap, "*.trans.txt")):
+        for line in open(tf, encoding="utf-8"):
+            parts = line.strip().split(" ", 1)
+            if len(parts) == 2 and parts[0] == base:
+                return parts[1].strip()
+    txt_sibling = os.path.splitext(full)[0] + ".txt"
+    if os.path.exists(txt_sibling):
+        return open(txt_sibling, encoding="utf-8").read().strip()
+    return ""
+
+
 def batch(args) -> int:
     """批量生成克隆音频：输出 <outdir>/<tts>/<idx>.wav（供主 venv 的 spr_dpr.py 读）。"""
     import soundfile as sf
@@ -147,14 +167,16 @@ def batch(args) -> int:
     keys = [k.strip() for k in args.tts.split(",") if k.strip()]
     n = 0
     for i, r in enumerate(rows):
-        text = texts.get(str(i)) or texts.get(os.path.splitext(os.path.basename(r["path"]))[0])
+        base = os.path.splitext(os.path.basename(r["path"]))[0]
+        # 优先按 utterance id（避免不同 manifest 排序导致下标错位），其次按行号，最后自动读盘上 trans.txt
+        text = texts.get(base) or texts.get(str(i)) or r.get("text") or _transcript_from_disk(r["path"])
         if not text:
-            print(f"[skip] {i} 没有文本")
+            print(f"[skip] {i} 没有文本 ({r['path']})")
             continue
         ref = refs.get(i)
         for k in keys:
             try:
-                wav, sr, _meta = clone(k, text, ref_wav=ref if MODELS[k][1] else None)
+                wav, sr, _meta = clone(k, text, ref_wav=ref if MODELS[k][1] else None, language=args.lang)
             except Exception as e:  # noqa: BLE001
                 print(f"[fail] {k} #{i}: {type(e).__name__}: {e}")
                 continue
@@ -180,6 +202,7 @@ def main() -> int:
     ap.add_argument("--texts", default="", help="JSON：{行号: 文本}")
     ap.add_argument("--outdir", default="")
     ap.add_argument("--ref-dir", default="", help="受保护音频目录（<idx>_protected.wav）")
+    ap.add_argument("--lang", default="en", help="YourTTS 语种（en / fr-fr）")
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
 
@@ -192,7 +215,7 @@ def main() -> int:
     if args.batch:
         return batch(args)
 
-    wav, sr, meta = clone(args.tts, args.text, args.ref or None)
+    wav, sr, meta = clone(args.tts, args.text, args.ref or None, language=args.lang)
     out = args.out or os.path.join(ROOT, "results", "cases", f"clone_{args.tts}.wav")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     import soundfile as sf

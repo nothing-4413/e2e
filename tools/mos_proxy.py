@@ -45,7 +45,9 @@ def score(sess, wav):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--wav", nargs="*", default=[])
+    ap.add_argument("--dir", default="", help="对目录内所有 *.wav/*.flac 计算 DNSMOS 均值")
     ap.add_argument("--manifest", default="")
+    ap.add_argument("--split", default="", help="配合 --manifest 只评指定 split（如 test）")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
@@ -61,17 +63,52 @@ def main():
             a = load_audio(p, sr=16000)
             results[p] = score(sess, a.wav)
             print(p, results[p])
+    if args.dir:
+        import glob
+
+        files = sorted(glob.glob(os.path.join(args.dir, "*.wav")) + glob.glob(os.path.join(args.dir, "*.flac")))
+        sigs, baks, ovls = [], [], []
+        for p in files:
+            a = load_audio(p, sr=16000)
+            s = score(sess, a.wav)
+            results[os.path.basename(p)] = s
+            if "MOS_SIG" in s:
+                sigs.append(s["MOS_SIG"])
+            if "MOS_BAK" in s:
+                baks.append(s["MOS_BAK"])
+            ovls.append(s["MOS_OVL"])
+        if ovls:
+            summ = {
+                "n": len(ovls),
+                "MOS_SIG_mean": round(float(np.mean(sigs)), 3) if sigs else None,
+                "MOS_BAK_mean": round(float(np.mean(baks)), 3) if baks else None,
+                "MOS_OVL_mean": round(float(np.mean(ovls)), 3),
+            }
+            print(f"{args.dir}: n={summ['n']} SIG={summ['MOS_SIG_mean']} BAK={summ['MOS_BAK_mean']} OVL={summ['MOS_OVL_mean']}")
+            results["_summary"] = summ
     if args.manifest:
         rows = read_manifest(os.path.join(ROOT, "data", "manifests", f"{args.manifest}.jsonl"))
-        vals = []
+        if args.split:
+            rows = [r for r in rows if r.get("split") == args.split]
+        sigs, baks, ovls = [], [], []
         for r in rows:
             a = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
             s = score(sess, a.wav)
             results[r["path"]] = s
-            vals.append(s["MOS_OVL"])
-        mean = float(np.mean(vals))
-        print(f"{args.manifest}: n={len(vals)} MOS_OVL mean={mean:.3f}")
-        results["_summary"] = {"n": len(vals), "MOS_OVL_mean": round(mean, 3)}
+            if "MOS_SIG" in s:
+                sigs.append(s["MOS_SIG"])
+            if "MOS_BAK" in s:
+                baks.append(s["MOS_BAK"])
+            ovls.append(s["MOS_OVL"])
+        if ovls:
+            summ = {
+                "n": len(ovls),
+                "MOS_SIG_mean": round(float(np.mean(sigs)), 3) if sigs else None,
+                "MOS_BAK_mean": round(float(np.mean(baks)), 3) if baks else None,
+                "MOS_OVL_mean": round(float(np.mean(ovls)), 3),
+            }
+            print(f"{args.manifest}: n={summ['n']} SIG={summ['MOS_SIG_mean']} BAK={summ['MOS_BAK_mean']} OVL={summ['MOS_OVL_mean']}")
+            results["_summary"] = summ
     if args.out:
         os.makedirs(os.path.dirname(args.out), exist_ok=True)
         json.dump(results, open(args.out, "w", encoding="utf-8"), indent=2, ensure_ascii=False)

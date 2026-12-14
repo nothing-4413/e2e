@@ -75,13 +75,16 @@
 ### 2.3 代码/评测
 
 - 上游 `third_party/E2E-VGuard` **零修改**；`src/plugins/a001/adapter.py` 负责 500 步 sign-PGD、UT/T、尾帧全覆盖、RTC 同步预热、whisper 优先从 `checkpoints/whisper` 加载；
-- 评测：WER(Whisper-medium)、SIM(ECAPA)、PESQ、STOI、RTC；`tools/evaluate.py` 支持 `--skip` 断点续跑、每样本落盘。
+- 评测：WER(Whisper-medium)、SIM(ECAPA)、PESQ、STOI、RTC；`tools/evaluate.py` 支持 `--skip` 断点续跑、每样本落盘（已修复 `exp_matrix` 中 `manifest_path` 未定义 bug）；
+- 分片合并：`tools/merge_a001_shards.py` 支持 4090 多分片合并并校验 `manifest_sha256` 一致性；
+- GSV Table 2 克隆链：`tools/clone_tts.py --tts gsv` 已改为三段式且不再加载 Toucan/A090Engine（防止 15 GB OOM），独立输出 `clones_gsv/` 与 `table2_gsv.json`，支持 `--dry-run` 自检；
+- 环境自检：`tools/check_env.py` 已补齐 `ToucanTTS_Meta.pt`、VCTK、DNSMOS、`a090 asv_orig` 检查。
 
 ### 2.4 状态与缺口
 
 - 已有数字（旧、n=20、4–8 s 子集）：SNR **16.47 dB**、PESQ 1.14（服务器实测样例）、STOI 0.8846、WER 99.7%、SIM 0.4145；
 - **缺口：GPU**。全量 6,647 条 = CPU 1,528 h / 4090 181 h（约 550–720 元）；
-- 另一个未做：Table 2 的 GSV 克隆链（依赖已就位，未端到端跑）。
+- Table 2 GSV 克隆链代码与内存防护已就绪，待在服务器端到端试跑。
 
 ---
 
@@ -95,7 +98,7 @@
 | 候选 manifest | `librispeech_spk4446_candidates108.jsonl`（108 行，sha256/dur） |
 | AISHELL-1 单说话人 S0002：100 条 70/30 | ✅ `aishell_n100.jsonl` |
 | LibriSpeech train-clean-100 全量 | ✅ 28,539 条 / 6.3 G |
-| CommonVoice（法语，Table 7） | ❌ HF gated（401），需 token |
+| CommonVoice（法语，Table 7） | ✅ Common Voice 26.0 fr-FR（单说话人 `cvfr_d9c02385`，100 条 70/30，均长 4.57s）→ `commonvoice_fr_n100.jsonl` |
 
 ### 3.2 权重（✅ 6 TTS + 5 ASV）
 
@@ -113,11 +116,14 @@
 | 文件 | 作用 |
 |---|---|
 | `src/core/asv.py` | 5 个 ASV 后端（speechbrain + modelscope） |
-| `tools/tts_clone.py` | 6 TTS 克隆；`--batch` 批量；`E2E_TTS_FINETUNED` 指向微调权重 |
-| `tools/spr_dpr.py` | 论文 Eq.4/5 的 SPR/DPR（读克隆文件 + 5 ASV） |
-| `tools/evaluate_a009.py` | UFP 评测（SECS/拒绝率代理 + 5 ASV 列） |
+| `tools/tts_clone.py` | 6 TTS 克隆；`--batch` 批量（自动回退读 `*.trans.txt` 防索引错位）；`E2E_TTS_FINETUNED` 指向微调权重 |
+| `tools/spr_dpr.py` | 论文 Eq.4/5 的 SPR/DPR（读克隆文件 + 5 ASV，支持 `--thresholds` 同时输出论文与重标定双口径） |
+| `tools/evaluate_a009.py` | UFP 评测（落盘 `run/audio/{i:02d}_protected.wav`，含 PESQ/CER/STOI/WER/SECS/RTC + `--thresholds`） |
+| `tools/calibrate_asv_thresholds.py` | 在 LibriSpeech 上标定 5 个 ASV 的精确 EER 与阈值（解决 X-Vector 0.9379 退化） |
+| `tools/mos_proxy.py` | DNSMOS P.835 代理（支持 `--wav`/`--manifest`/`--dir`） |
 | `tools/tts_finetune.py` | 微调脚本（LJSpeech 数据集 + Coqui 配置；已修 min/max_text_len、NaN、注释 JSON） |
 | `src/plugins/a009/paper_align.py` | **论文对齐模式**：U(0,1) 初始化、时序增广、Lfea+λLper、‖δ‖∞≤ε 投影、FreqSmoother、满帧平铺；`E2E_A009_ALIGN=paper` 启用 |
+| `deploy/run_a009_real_ufp.sh` | 真实 UFP 端到端一键流水线（标定 → UFP 训练与落盘 → 6 TTS 克隆 → 5 ASV SPR/DPR + DNSMOS） |
 | `tools/screen_aligned_samples.py` + `gen_clones_for_screen.py` + `build_screen_texts.py` | 论文式“6 TTS 对齐”筛选（两段式，跨 venv） |
 
 ### 3.4 已出结果（链路验证）
@@ -128,14 +134,18 @@
 - **DNSMOS**：受保护替身 OVL **2.315**（SIG 3.478 / BAK 2.240）vs 原始 **3.688**。
 
 > ⚠️ 受保护音频是“原音 + 10 dB 噪声”的**替身**，不是真实 UFP；上表只证明评测链正确，**不是论文数值**。
-> X-Vector 恒 1.0 是阈值退化（0.9379 不适配 speechbrain 版），需按 EER 重标定。
+> 已在服务器完成 5 个 ASV 的实测 EER 标定（`results/asv_thresholds_calibrated.json`，LibriSpeech 115 条均长 4.54s、166 正 + 166 负对）：
+> - `ecapa`: 论文 `0.2922` → 实测 `0.3706`（EER 0.60%，pos `0.630±0.118` / neg `0.093±0.093`）
+> - `xvector`: 论文 `0.9379` → 实测 `0.9364`（EER 5.42%，pos `0.959±0.015` / neg `0.891±0.029`）——**澄清**：并非阈值量纲不适配，而是 SpeechBrain X-Vector 余弦带极窄，30-epoch 克隆音保真度本身低于 0.9364
+> - `resnet`: 论文 `0.3136` → 实测 `0.3689`（EER 1.21%）
+> - `campplus`: 论文 `0.3770` → 实测 `0.4007`（EER 1.81%）
+> - `eres2net`: 论文 `0.3950` → 实测 `0.3967`（EER 1.21%）
 
 ### 3.5 缺口
 
-1. **真实 UFP 未跑**（跑一次约 1–2 h CPU，替换替身后才有论文数值）；
-2. CommonVoice token；
-3. 6/6 对齐率低 → 需更长微调或更多训练数据；
-4. X-Vector 阈值重标定。
+1. **真实 UFP 未跑**（跑一次约 1–2 h CPU，替换替身后才有论文数值；一键脚本 `deploy/run_a009_real_ufp.sh` 已就绪）；
+2. 6/6 对齐率低 → 需更长微调或更多训练数据（也解释了 X-Vector 恒 1.0）。
+   （Table 7 英/中/法三语数据现已全部就绪 ✅）
 
 ---
 
@@ -157,21 +167,26 @@
 | espeak-ng | ✅ 1.50 |
 | ASR shim | ✅ `tools/a090_asr_shim.py` 用本地 `large-v3.pt` 顶替 HF（省 3 G），懒加载+释放防 OOM |
 | 两段式 pipeline | ✅ `a090_precompute_asr.py`（只跑 whisper）+ `A090_SKIP_ASR=1 run_a090_anon.py`（只跑 Toucan） |
-| 最小 VPC 数据 | ✅ `tools/build_a090_mini_vpc.py`（2 说话人 × 2 条，含 enrolls/trials/utt2dur） |
+| 最小 VPC 数据 | ✅ `tools/build_a090_mini_vpc.py`（已修 `target`/`nontarget` 标签与 VCTK `common`/`diverse` 目录，消除 `EER=NaN` 根因） |
+| 真实 VPC Kaldi 组织器 | ✅ `tools/build_a090_vpc_kaldi.py`（支持 VCTK 44,455 wav + LibriSpeech，VPC 2022/2024 说话人划分 + `common`/`diverse`/`_all` + `--validate` 不变量校验） |
+| B2 基线（McAdams） | ✅ `tools/a090_b2_baseline.py`（零权重纯信号处理 LPC 极点偏移，输出 `formatted_data/b2` 与 GANmulti 同口径评测） |
 | 匿名化 | ✅ 跑通，产出 `results/vpc/formatted_data/ims_sttts` |
-| 评测 | ✅ `run_evaluation.py` 跑通（12 行 VPC 风格表 + `cosine_out/<scenario>/scores`），但 **EER=NaN**（toy trials 全 target） |
-| 自写评测 | `tools/a090_eval.py`（sim/WER 冒烟）、`tools/a090_eval_eer.py`（trials→EER、text→MER） |
+| 评测启动器与配置 | ✅ `tools/run_a090_eval.py`（注入本地 Whisper shim + `--step asv\|asr` 两段防 OOM）+ `deploy/a090_eval_vpc.yaml` |
+| 自写评测 | ✅ `tools/a090_eval.py`（sim/WER 冒烟）、`tools/a090_eval_eer.py`（已修 `fpr >= fnr` EER 公式、`target`/`nontarget` 解析、说话人均值 enroll embedding 缓存、VCTK 支持与 JSON 输出） |
 
 ### 4.3 缺口
 
-1. **SEAME / MIAMI 授权**（硬缺口，Table 3 无法复现）；
-2. **VCTK**：已下载并解压 ✅
-   - 官方 datashare 从服务器/本机都极慢（0.7 MB/s 或不通）；
-   - 改用 hf-mirror 的 `arampacha/vctk_22kHz/raw_data.zip`（10.69 GB，**5.8 MB/s**，1852 s）；
-   - 解压到 `data/src/vctk`：**44,455 条 22 kHz wav，13 G**（zip 已删）；
-   - 待办：按 VPC 需要组织成 kaldi（含 `trials`/`enrolls`/`utt2dur`），再跑匿名化与评测；
-3. 真实 VPC trials（用于出真实 EER）；
-4. B2 / SSL 基线代码与权重。
+1. **SEAME（LDC2015S04）授权**（付费语料库，当前唯一硬数据缺口）；
+2. **Bangor MIAMI（Table 3 西英混说）已就绪 ✅**：
+   - 41 组人工标注双声道录音（去除 12 份 TalkBank ASR 占位 `.cha`）已通过未改动上游 `prepare_miami.py` 全部切分拼接（`Index Out Of Bounds: 0`）；
+   - 输出于 `/opt/e2e/third_party/data/miami/kaldi/`（34 说话人：24F/10M，`miami-{en,es,cs}_test_{enrolls,trials_f,trials_m}` 共 9 个目录全部就绪）；
+   - 西英词级语种识别模型 `sagorsarker/codeswitch-spaeng-lid-lince` 已缓存至服务器离线 HF 缓存；
+3. **VCTK + LibriSpeech VPC Kaldi 已在服务器构建并通过校验 ✅**：
+   - 全量协议版 `/opt/e2e/third_party/data/vpc_data`（VCTK dev/test 各 15F+15M 官方说话人，各 300 enrolls + ~690 common + ~11,200 diverse；LibriSpeech dev/test 各 15F+15M 互斥说话人，来自 `train-clean-100`，`ALL VALIDATED`）；
+   - CPU 快速版 `/opt/e2e/third_party/data/vpc_data_fast`（各 5F+5M，50 enrolls + 25 common + 50 diverse，`ALL VALIDATED`）；
+   - 原 mini 备份在 `vpc_data_mini_bak`；
+4. **SSL 基线**代码与权重（B2 与 GANmulti 均已就绪）；
+5. 待放行后执行真实 VPC（Table 2）与 MIAMI（Table 3）的 B2 / GANmulti 匿名化与 `run_a090_eval.py` 评测。
 
 ---
 
@@ -204,20 +219,35 @@
 ### 常用命令
 
 ```bash
-# a001 环境自检
+# a001 环境自检 & GSV 克隆 dry-run
 HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/check_env.py
+HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/clone_tts.py --tts gsv --run results/runs/<run> --dry-run
 
-# a009 论文对齐模式跑 UFP（示例）
-E2E_A009_ALIGN=paper E2E_A009_EPS=1.0 /opt/e2e-venv/bin/python tools/evaluate_a009.py \
-  --manifest librispeech_spk4446_aligned100 --train 70 --test 30 --steps 40 --device cpu
+# a009 标定 5 ASV 阈值（解决 X-Vector 0.9379 退化）
+HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/calibrate_asv_thresholds.py \
+  --asv ecapa,xvector,resnet,campplus,eres2net --pairs 200 --out results/asv_thresholds_calibrated.json
 
-# a009 克隆（微调权重）
-E2E_TTS_FINETUNED=/opt/e2e-repro/results/ft_map30.json TTS_HOME=... \
-  /opt/e2e-tts-venv/bin/python tools/tts_clone.py --batch ...
+# a009 真实 UFP 端到端一键流水线（需用户放行）
+bash deploy/run_a009_real_ufp.sh paper 40
 
-# a090 两段式
+# a090 组织真实 VPC Kaldi（VCTK + LibriSpeech）并校验
+/opt/e2e-a090-venv/bin/python tools/build_a090_vpc_kaldi.py \
+  --out /opt/e2e/third_party/data/vpc_data --spks-per-gender 5 --enroll-utts 5 --max-common 5 --max-diverse 10
+# （完整协议加 --full）
+
+# a090 B2 基线（纯 CPU 秒级）+ 两段式评测（ASV 与 Whisper 分进程防 OOM）
+/opt/e2e-a090-venv/bin/python tools/a090_b2_baseline.py \
+  --vpc-data /opt/e2e/third_party/data/vpc_data --out-formatted /opt/e2e/third_party/results/vpc/formatted_data/b2
+/opt/e2e-a090-venv/bin/python tools/run_a090_eval.py \
+  --config /opt/e2e-repro/deploy/a090_eval_vpc.yaml --step asv --eval-data-dir /opt/e2e/third_party/results/vpc/formatted_data/b2
+/opt/e2e-a090-venv/bin/python tools/run_a090_eval.py \
+  --config /opt/e2e-repro/deploy/a090_eval_vpc.yaml --step asr --eval-data-dir /opt/e2e/third_party/results/vpc/formatted_data/b2
+
+# a090 GANmulti 两段式匿名化 + 评测
 HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/a090_precompute_asr.py --config anon/anon_ims_sttts_vpc.yaml
-A090_SKIP_ASR=1 /opt/e2e-a090-venv/bin/python tools/run_a090_anon.py --config anon/anon_ims_sttts_mini_libri.yaml
+A090_SKIP_ASR=1 /opt/e2e-a090-venv/bin/python tools/run_a090_anon.py --config anon/anon_ims_sttts_vpc.yaml
+/opt/e2e-a090-venv/bin/python tools/run_a090_eval.py --config /opt/e2e-repro/deploy/a090_eval_vpc.yaml --step asv
+/opt/e2e-a090-venv/bin/python tools/run_a090_eval.py --config /opt/e2e-repro/deploy/a090_eval_vpc.yaml --step asr
 ```
 
 ---

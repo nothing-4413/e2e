@@ -20,8 +20,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from src.core.config import CONFIG  # noqa: E402,F401  （设 HF_HOME 到工作区，避免 C:\Users 写缓存报错）
-# g2p_en 需要 nltk 的 cmudict / tagger；数据已放在工作区（见 tools/check_env.py）
-os.environ.setdefault("NLTK_DATA", os.path.join(ROOT, ".cache", "nltk"))
+# g2p_en 需要 nltk 的 cmudict / tagger；优先复用已有目录（工作区 .cache/nltk 或系统 ~/nltk_data）
+if not os.environ.get("NLTK_DATA"):
+    _local_nltk = os.path.join(ROOT, ".cache", "nltk")
+    if os.path.isdir(os.path.join(_local_nltk, "corpora", "cmudict")):
+        os.environ["NLTK_DATA"] = _local_nltk
 
 UPSTREAM = os.path.join(ROOT, "third_party", "E2E-VGuard")
 GSV_DIR = os.path.join(UPSTREAM, "tts_models", "gsv")

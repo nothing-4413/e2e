@@ -90,6 +90,22 @@ def wer_percent(ref: str, hyp: str) -> float:
     return 100.0 * wer(ref, hyp)
 
 
+def cer(ref: str, hyp: str) -> float:
+    """字符级编辑距离（a009 Table 2/4/7 报告 CER，中文与英文均适用）。"""
+    r = list(normalize_text(ref).replace(" ", ""))
+    h = list(normalize_text(hyp).replace(" ", ""))
+    if not r:
+        return 0.0 if not h else 1.0
+    d = np.zeros((len(r) + 1, len(h) + 1), dtype=np.int32)
+    d[:, 0] = np.arange(len(r) + 1)
+    d[0, :] = np.arange(len(h) + 1)
+    for i in range(1, len(r) + 1):
+        for j in range(1, len(h) + 1):
+            cost = 0 if r[i - 1] == h[j - 1] else 1
+            d[i, j] = min(d[i - 1, j] + 1, d[i, j - 1] + 1, d[i - 1, j - 1] + cost)
+    return float(d[len(r), len(h)] / len(r))
+
+
 # ---------------------------------------------------------------- 声纹相似度
 class SpeakerEmbedder:
     """ECAPA-TDNN（speechbrain），论文 §4.1 指定。懒加载 + 单例。"""

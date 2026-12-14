@@ -50,6 +50,40 @@ def transcript_for(wav_path: str) -> str | None:
     return None
 
 
+def _load_json_lenient(path: str) -> dict:
+    """Coqui 的部分 config.json 带 `//` 注释（不是合法 JSON），先剥注释再解析。"""
+    raw = open(path, encoding="utf-8").read()
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        out, in_str, esc = [], False, False
+        i = 0
+        while i < len(raw):
+            ch = raw[i]
+            if in_str:
+                out.append(ch)
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                i += 1
+                continue
+            if ch == '"':
+                in_str = True
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "/" and i + 1 < len(raw) and raw[i + 1] == "/":
+                while i < len(raw) and raw[i] != "\n":
+                    i += 1
+                continue
+            out.append(ch)
+            i += 1
+        return json.loads("".join(out))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tts", required=True, choices=sorted(CACHE))
@@ -59,6 +93,7 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=5)
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--lr", type=float, default=1e-5)
+    ap.add_argument("--restore-path", default="", help="续训权重路径（留空则用预训练 model_file.pth）")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--python", default=os.environ.get("E2E_TTS_PYTHON", "/opt/e2e-tts-venv/bin/python"),
                     help="训练要用装了 TTS 的 venv 解释器")
@@ -92,7 +127,7 @@ def main() -> int:
     print(f"dataset: {n} 条 -> {work}")
 
     cache_dir = os.path.join(args.cache, CACHE[args.tts])
-    cfg = json.load(open(os.path.join(cache_dir, "config.json"), encoding="utf-8"))
+    cfg = _load_json_lenient(os.path.join(cache_dir, "config.json"))
     cfg.update({
         "output_path": os.path.join(work, "run"),
         "run_name": f"{args.tts}_ft",
@@ -113,6 +148,11 @@ def main() -> int:
             "language": "en",
         }],
     })
+    # 有些模型的 config 里 min/max_text_len 是 None，dataset.filter_by_length 会 TypeError
+    if not cfg.get("min_text_len"):
+        cfg["min_text_len"] = 1
+    if not cfg.get("max_text_len"):
+        cfg["max_text_len"] = 500
     cfg_path = os.path.join(work, "config_finetune.json")
     # 部分模型的 config.json 里有 NaN/Infinity，python 的 json.dump 会写成
     # `NaN` 字面量（非严格 JSON），TTS 再用 json.load 读就会 JSONDecodeError
@@ -130,11 +170,12 @@ def main() -> int:
     json.dump(_clean(cfg), open(cfg_path, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     print("config ->", cfg_path)
 
+    restore_pth = args.restore_path or os.path.join(cache_dir, "model_file.pth")
     cmd = [args.python, "-m", "TTS.bin.train_tts",
            "--config_path", cfg_path,
            "--coqpit.run_name", f"{args.tts}_ft",
            "--coqpit.output_path", os.path.join(work, "run"),
-           "--restore_path", os.path.join(cache_dir, "model_file.pth")]
+           "--restore_path", restore_pth]
     print("cmd:", " ".join(cmd))
     if args.run:
         return subprocess.call(cmd)

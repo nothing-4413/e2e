@@ -72,6 +72,10 @@ def check_pesq() -> None:
 
 
 def check_espeak() -> None:
+    exe = shutil.which("espeak-ng") or shutil.which("espeak")
+    if exe:
+        add("espeak-ng (a090)", OK, exe)
+        return
     try:
         import espeakng_loader
         from phonemizer.backend.espeak.wrapper import EspeakWrapper
@@ -79,7 +83,7 @@ def check_espeak() -> None:
         EspeakWrapper.set_library(str(espeakng_loader.get_library_path()))
         add("espeak-ng (a090)", OK, "espeakng-loader 自带 DLL")
     except Exception:  # noqa: BLE001
-        add("espeak-ng (a090)", WARN, "未找到：a090 的中文/英文前端需要它（pip install espeakng-loader）")
+        add("espeak-ng (a090)", WARN, "未找到：a090 的中文/英文前端需要它（Linux 装 espeak-ng 或 pip install espeakng-loader）")
 
 
 def check_upstream() -> None:
@@ -98,9 +102,13 @@ def check_upstream() -> None:
 def check_data() -> None:
     data = os.path.join(ROOT, "data", "src")
     want = {
-        "LibriTTS/test-clean": "a001 Table 1（24 kHz）",
-        "LibriSpeech/test-clean": "a009 跨说话人",
-        "LibriSpeech/train-clean-100": "a009 单说话人 70/30",
+        "LibriTTS/train-clean-100": "a001 全量 80/20（24 kHz）",
+        "LibriTTS/test-clean": "a001 Table 1（24 kHz，可选）",
+        "LibriSpeech/test-clean": "a009 单说话人 spk4446",
+        "LibriSpeech/train-clean-100": "a009 说话人池 / a090 Libri 对照",
+        "commonvoice_fr/fr-FR": "a009 Table 7（法语 CommonVoice）",
+        "vctk": "a090 Table 2（VCTK 22/48 kHz）",
+        "miami/transcripts": "a090 Table 3（Bangor MIAMI 西英混说）",
         "arctic": "a001 Figure 4a（6 说话人）",
         "data_thchs30/data": "a001 Figure 4b（中文）",
     }
@@ -120,10 +128,20 @@ def check_weights() -> None:
            "checkpoints/wavlm/pytorch_model.bin",
            "checkpoints/wav2vec2-base-960h/pytorch_model.bin",
            "checkpoints/ecapa/embedding_model.ckpt",
-           "checkpoints/a090/ToucanTTS.pt", "checkpoints/a090/Vocoder.pt"]
+           "checkpoints/a090/Vocoder.pt"]
     miss = [r for r in req if not os.path.exists(os.path.join(ROOT, r))]
+    # ToucanTTS v3 用 ToucanTTS_Meta.pt，旧版用 ToucanTTS.pt，二者任一存在即可
+    if not any(os.path.exists(os.path.join(ROOT, "checkpoints", "a090", fn))
+               for fn in ("ToucanTTS_Meta.pt", "ToucanTTS.pt")):
+        miss.append("checkpoints/a090/ToucanTTS_Meta.pt")
     add("weights", OK if not miss else FAIL,
         "全部就位" if not miss else f"缺 {len(miss)} 个：{miss[:3]}…（python tasks.py pull-weights）")
+    dnsmos = os.path.join(ROOT, "checkpoints", "dnsmos", "sig_bak_ovr.onnx")
+    add("DNSMOS (a009/a001)", OK if os.path.exists(dnsmos) else WARN,
+        "就位" if os.path.exists(dnsmos) else "缺 checkpoints/dnsmos/sig_bak_ovr.onnx")
+    asv_orig = os.path.join(ROOT, "checkpoints", "a090", "asv_orig", "exp", "asv_orig")
+    add("a090 asv_orig", OK if os.path.isdir(asv_orig) else WARN,
+        "就位" if os.path.isdir(asv_orig) else "缺 checkpoints/a090/asv_orig/exp/asv_orig")
 
 
 def check_gsv() -> None:
@@ -140,9 +158,14 @@ def check_gsv() -> None:
     miss = [v for k, v in need.items() if not os.path.exists(os.path.join(base, k))]
     add("GSV 克隆依赖", OK if not miss else WARN,
         "就位" if not miss else f"缺 {miss}（python tools/download_data.py --only gsv_hubert,gsv_bert…）")
-    nltk_dir = os.path.join(ROOT, ".cache", "nltk", "corpora", "cmudict")
-    add("nltk 数据（g2p_en）", OK if os.path.exists(nltk_dir) else WARN,
-        "就位" if os.path.exists(nltk_dir) else "缺：见 docs/data_inventory.md §5")
+    nltk_cands = [
+        os.path.join(ROOT, ".cache", "nltk", "corpora", "cmudict"),
+        os.path.expanduser("~/nltk_data/corpora/cmudict"),
+        "/usr/share/nltk_data/corpora/cmudict",
+    ]
+    nltk_hit = next((p for p in nltk_cands if os.path.exists(p)), None)
+    add("nltk 数据（g2p_en）", OK if nltk_hit else WARN,
+        f"就位 ({nltk_hit})" if nltk_hit else "缺：见 docs/data_inventory.md §5")
     for k in ("HTTP_PROXY", "HTTPS_PROXY"):
         v = os.environ.get(k, "")
         if v and "127.0.0.1" in v:

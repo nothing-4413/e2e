@@ -211,7 +211,7 @@ def exp_matrix(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
         "resample_8k", "noise_20db", "lpf_6k4", "speed_1.05", "crop_3s",
     ]
     per_kind = {k: [] for k in kinds}
-    msha = manifest_sha256(manifest_path)
+    msha = run.metrics.get("manifest_sha256", "")
     for i, row in enumerate(rows):
         audio = _prepare(row["path"])
         adv, meta = adapter.protect_long(audio, tag=f"mx_{i}")

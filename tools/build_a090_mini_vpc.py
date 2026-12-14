@@ -28,8 +28,12 @@ LIBS = {
 SUBSETS = [
     "libri_dev_enrolls", "libri_dev_trials_f", "libri_dev_trials_m",
     "libri_test_enrolls", "libri_test_trials_f", "libri_test_trials_m",
-    "vctk_dev_enrolls", "vctk_dev_trials_f_all", "vctk_dev_trials_m_all",
-    "vctk_test_enrolls", "vctk_test_trials_f_all", "vctk_test_trials_m_all",
+    "vctk_dev_enrolls",
+    "vctk_dev_trials_f_all", "vctk_dev_trials_f_common", "vctk_dev_trials_f",
+    "vctk_dev_trials_m_all", "vctk_dev_trials_m_common", "vctk_dev_trials_m",
+    "vctk_test_enrolls",
+    "vctk_test_trials_f_all", "vctk_test_trials_f_common", "vctk_test_trials_f",
+    "vctk_test_trials_m_all", "vctk_test_trials_m_common", "vctk_test_trials_m",
 ]
 
 
@@ -82,18 +86,17 @@ def main() -> None:
                 f.write(f"{u} {info.duration:.3f}\n")
         # 论文 VPC 格式要求的两个文件
         if "enrolls" in sub:
-            with open(d / "enrolls", "w") as f:
+            with open(d / "enrolls", "w", encoding="utf-8") as f:
                 for u, _s, _p, _t in rows:
                     f.write(f"{u}\n")
         else:
-            # trials: <enroll_spk> <trial_utt> <target 0/1>
-            with open(d / "trials", "w") as f:
+            # trials: <enroll_spk> <trial_utt> target|nontarget（asv.py 按 `== 'target'` 解析！）
+            all_spks = sorted({x[1] for x in utts})
+            with open(d / "trials", "w", encoding="utf-8") as f:
                 for u, s, _p, _t in rows:
-                    f.write(f"{s} {u} 1\n")
-                # 一条 non-target（用另一个说话人的 enroll）
-                others = sorted({x[1] for x in utts} - {s})
-                if others:
-                    f.write(f"{others[0]} {u} 0\n")
+                    for enr_spk in all_spks:
+                        label = "target" if enr_spk == s else "nontarget"
+                        f.write(f"{enr_spk} {u} {label}\n")
         print("built", d)
 
 

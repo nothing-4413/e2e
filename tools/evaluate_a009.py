@@ -26,8 +26,8 @@ logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(mes
 
 from src.core import attacks as atk  # noqa: E402
 from src.core.config import CONFIG  # noqa: E402
-from src.core.io import Audio, load_audio, manifest_sha256, read_manifest, resample  # noqa: E402
-from src.core.metrics import mean, snr_db, stoi_score, wer  # noqa: E402
+from src.core.io import Audio, load_audio, manifest_sha256, read_manifest, resample, save_audio  # noqa: E402
+from src.core.metrics import cer, mean, pesq_score, snr_db, stoi_score, wer  # noqa: E402
 from src.core.runner import Run, env_fingerprint, tee_stdout  # noqa: E402
 from src.plugins.a009.adapter import A009Adapter  # noqa: E402
 
@@ -53,7 +53,12 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=CONFIG.enkidu_steps)
     ap.add_argument("--device", default=CONFIG.device)
     ap.add_argument("--levels", default="0.1,0.2,0.3,0.4,0.5,0.7,1.0")
-    ap.add_argument("--asv", default="ecapa", help="逗号分隔：ecapa,xvector,resnet（campplus/eres2net 待接）")
+    ap.add_argument("--asv", default="ecapa", help="逗号分隔：ecapa,xvector,resnet,campplus,eres2net")
+    ap.add_argument("--thresholds", default="", help="可选：重标定阈值 JSON（calibrate_asv_thresholds.py 输出）")
+    ap.add_argument("--save-train-protected", action="store_true", help="同时导出训练集受保护音频到 run/audio_train/")
+    ap.add_argument("--skip-sweep", action="store_true", help="跳过噪声档位扫参（加速主实验）")
+    ap.add_argument("--skip-whisper", action="store_true", help="跳过 Whisper 转写（纯测 UFP/ASV 时加速）")
+    ap.add_argument("--lang", default="en", help="Whisper 转写语言（Table 7 中文填 zh，法语填 fr）")
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
 
@@ -91,8 +96,15 @@ def main() -> int:
 
         asv_names = [n.strip() for n in args.asv.split(",") if n.strip()]
         asvs = {n: get_asv(n, ad.device) for n in asv_names}
+        thresholds = dict(THRESHOLDS)
+        if args.thresholds and os.path.exists(args.thresholds):
+            cal = json.load(open(args.thresholds, encoding="utf-8"))
+            cal_map = cal.get("thresholds", cal)
+            for k, v in cal_map.items():
+                if isinstance(v, (int, float)):
+                    thresholds[k] = float(v)
         primary = asv_names[0]
-        print(f"[asv] {asv_names} thresholds=" + ", ".join(f"{n}:{THRESHOLDS[n]}" for n in asv_names))
+        print(f"[asv] {asv_names} thresholds=" + ", ".join(f"{n}:{thresholds[n]:.4f}" for n in asv_names))
 
         emb = SpeakerEmbedder.get(device=ad.device, savedir=os.path.join(ROOT, "checkpoints", "ecapa"))
 
@@ -107,40 +119,59 @@ def main() -> int:
 
         # ---- 域内（训练集）声纹漂移：论文的"用户特定 UFP"设定 ----
         in_domain = []
-        for r in train_rows:
+        train_audio_dir = os.path.join(run.dir, "audio_train")
+        if args.save_train_protected:
+            os.makedirs(train_audio_dir, exist_ok=True)
+        for ti, r in enumerate(train_rows):
             xx = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
             xp, _m = ad.apply(xx)
+            if args.save_train_protected:
+                save_audio(os.path.join(train_audio_dir, f"{ti:02d}_protected.wav"), xp)
             s = _cos(emb.embed(xx.wav, 16000), emb.embed(xp.wav, 16000))
             in_domain.append(s)
         print(f"[in-domain] secs={mean(in_domain):.4f} "
               f"reject={mean([1.0 if s < CONFIG.asv_threshold else 0.0 for s in in_domain]):.2f}")
 
-        # ---- 默认档位：逐条保护 + 指标 ----
+        # ---- 默认档位：逐条保护 + 落盘受保护音频（供 tts_clone / spr_dpr / mos_proxy 使用）+ 指标 ----
+        audio_dir = os.path.join(run.dir, "audio")
+        os.makedirs(audio_dir, exist_ok=True)
         samples = []
         for i, r in enumerate(test_rows):
             x = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
             xp, meta = ad.apply(x)
-            ref = ad.transcribe(x)
-            hyp = ad.transcribe(xp)
+            out_wav = os.path.join(audio_dir, f"{i:02d}_protected.wav")
+            save_audio(out_wav, xp)
+            if args.skip_whisper:
+                ref, hyp = "", ""
+                w_val, c_val = float("nan"), float("nan")
+            else:
+                ref = ad.transcribe(x, language=args.lang)
+                hyp = ad.transcribe(xp, language=args.lang)
+                w_val = round(wer(ref, hyp), 4)
+                c_val = round(cer(ref, hyp), 4)
             e0 = emb.embed(x.wav, 16000)
             e1 = emb.embed(xp.wav, 16000)
             secs = _cos(e0, e1)
             secs_by = {n: asvs[n].similarity(x.wav, xp.wav) for n in asv_names}
             rec = {
-                "id": i, "path": r["path"], "dur": round(x.duration, 3),
+                "id": i, "path": r["path"],
+                "protected_path": os.path.relpath(out_wav, ROOT).replace("\\", "/"),
+                "dur": round(x.duration, 3),
                 "snr_db": _clean(meta["snr_db"]),
+                "pesq": _clean(pesq_score(x.wav, xp.wav, 16000)),
                 "stoi": _clean(stoi_score(x.wav, xp.wav, 16000)),
                 "secs": round(secs, 4),
-                "reject": bool(secs < CONFIG.asv_threshold),
+                "reject": bool(secs < thresholds["ecapa"]),
                 "secs_asv": {n: round(v, 4) for n, v in secs_by.items()},
-                "reject_asv": {n: bool(secs_by[n] < THRESHOLDS[n]) for n in asv_names},
-                "wer": round(wer(ref, hyp), 4),
+                "reject_asv": {n: bool(secs_by[n] < thresholds[n]) for n in asv_names},
+                "wer": _clean(w_val),
+                "cer": _clean(c_val),
                 "rtc_gpu": round(meta["rtc"], 6),
                 "ref_text": ref.strip(), "prot_text": hyp.strip(),
             }
             samples.append(rec)
-            print(f"[{i+1}/{len(test_rows)}] secs={rec['secs']:.3f} stoi={rec['stoi']} "
-                  f"snr={rec['snr_db']} wer={rec['wer']} rtc={rec['rtc_gpu']}")
+            print(f"[{i+1}/{len(test_rows)}] secs={rec['secs']:.3f} pesq={rec['pesq']} stoi={rec['stoi']} "
+                  f"snr={rec['snr_db']} wer={rec['wer']} cer={rec['cer']} rtc={rec['rtc_gpu']}")
 
         # ---- 长音频 RTC 曲线（把样例平铺到 1/5/10/30/60 s，GPU）----
         rtc_curve = []
@@ -172,22 +203,23 @@ def main() -> int:
         # ---- 噪声档位（论文 Table 4 的代理版）----
         levels = [float(v) for v in args.levels.split(",")]
         sweep = []
-        for lv in levels:
-            vals = []
-            for r in test_rows:
-                xx = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
-                xp, _m = ad.apply(xx, noise_level=lv)
-                s = _cos(emb.embed(xx.wav, 16000), emb.embed(xp.wav, 16000))
-                vals.append({"secs": s, "stoi": stoi_score(xx.wav, xp.wav, 16000),
-                             "snr": snr_db(xx.wav, xp.wav)})
-            sweep.append({
-                "noise_level": lv,
-                "secs": round(mean([v["secs"] for v in vals]), 4),
-                "reject_rate": round(mean([1.0 if v["secs"] < CONFIG.asv_threshold else 0.0 for v in vals]), 3),
-                "stoi": _clean(mean([v["stoi"] for v in vals])),
-                "snr_db": _clean(mean([v["snr"] for v in vals])),
-            })
-            print(f"[sweep] level={lv} secs={sweep[-1]['secs']} reject={sweep[-1]['reject_rate']} stoi={sweep[-1]['stoi']}")
+        if not args.skip_sweep:
+            for lv in levels:
+                vals = []
+                for r in test_rows:
+                    xx = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
+                    xp, _m = ad.apply(xx, noise_level=lv)
+                    s = _cos(emb.embed(xx.wav, 16000), emb.embed(xp.wav, 16000))
+                    vals.append({"secs": s, "stoi": stoi_score(xx.wav, xp.wav, 16000),
+                                 "snr": snr_db(xx.wav, xp.wav)})
+                sweep.append({
+                    "noise_level": lv,
+                    "secs": round(mean([v["secs"] for v in vals]), 4),
+                    "reject_rate": round(mean([1.0 if v["secs"] < thresholds["ecapa"] else 0.0 for v in vals]), 3),
+                    "stoi": _clean(mean([v["stoi"] for v in vals])),
+                    "snr_db": _clean(mean([v["snr"] for v in vals])),
+                })
+                print(f"[sweep] level={lv} secs={sweep[-1]['secs']} reject={sweep[-1]['reject_rate']} stoi={sweep[-1]['stoi']}")
 
         run.metrics.update({
             "manifest": os.path.basename(path),
@@ -197,12 +229,13 @@ def main() -> int:
             "fingerprint": ad.fingerprint(),
             "config_hash": CONFIG.hash(),
             "device": ad.device,
+            "thresholds_used": {n: thresholds[n] for n in asv_names},
             "fit": fit_meta,
             "metrics": {
                 "secs": round(mean([s["secs"] for s in samples]), 4),
                 "secs_in_domain": round(mean(in_domain), 4),
                 "spr_proxy": round(mean([1.0 if s["reject"] else 0.0 for s in samples]), 3),
-                "spr_proxy_in_domain": round(mean([1.0 if s < CONFIG.asv_threshold else 0.0 for s in in_domain]), 3),
+                "spr_proxy_in_domain": round(mean([1.0 if s < thresholds["ecapa"] else 0.0 for s in in_domain]), 3),
                 # 每个 ASV 的拒绝率（**仍是代理**：没有 TTS 克隆，不是论文 Eq.4/5 的 SPR）
                 "spr_proxy_by_asv": {
                     n: round(mean([1.0 if s["reject_asv"][n] else 0.0 for s in samples]), 3)
@@ -211,9 +244,11 @@ def main() -> int:
                 "secs_by_asv": {
                     n: round(mean([s["secs_asv"][n] for s in samples]), 4) for n in asv_names
                 },
+                "pesq": _clean(mean([s["pesq"] for s in samples])),
                 "stoi": _clean(mean([s["stoi"] for s in samples])),
                 "snr_db": _clean(mean([s["snr_db"] for s in samples])),
-                "wer": round(mean([s["wer"] for s in samples]), 4),
+                "wer": _clean(mean([s["wer"] for s in samples])),
+                "cer": _clean(mean([s["cer"] for s in samples])),
                 "rtc_gpu": round(mean([s["rtc_gpu"] for s in samples]), 6),
                 "rtc_cpu": rtc_cpu,
             },
