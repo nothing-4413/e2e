@@ -79,7 +79,20 @@ def load(key: str):
     # is_multi_lingual 等属性；若有微调权重再热替换声学模型 checkpoint（避免退化到 Griffin-Lim）
     tts = TTS(model_name=model_id, progress_bar=False, gpu=False)
     if ov:
-        tts.synthesizer.tts_model.load_checkpoint(tts.synthesizer.tts_config, ov[0], eval=True)
+        try:
+            tts.synthesizer.tts_model.load_checkpoint(tts.synthesizer.tts_config, ov[0], eval=True)
+        except RuntimeError:
+            # GlowTTS 等模型在初始化 eval=True 时会移除 weight_norm，直接用配套神经声码器重建 Synthesizer
+            from TTS.utils.synthesizer import Synthesizer  # noqa: PLC0415
+
+            syn = tts.synthesizer
+            tts.synthesizer = Synthesizer(
+                tts_checkpoint=ov[0],
+                tts_config_path=ov[1],
+                vocoder_checkpoint=getattr(syn, "vocoder_path", None) or None,
+                vocoder_config=getattr(syn, "vocoder_config_path", None) or None,
+                use_cuda=False,
+            )
     _CACHE[key] = tts
     return tts
 

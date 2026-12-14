@@ -20,7 +20,7 @@
 | 论文 | 环境与权重 | 数据集（均已完成划分/校验） | 核心代码与评测链 |
 | --- | --- | --- | --- |
 | **a001** | `/opt/e2e-venv`（Py3.10 + torch 2.3 + Linux **PESQ** + Whisper medium/large-v3 + VITS/GSV/StyleTTS2/CosyVoice/WavLM/wav2vec2/ECAPA/DNSMOS） | LibriTTS `train-clean-100` 全量 80/20（测试 **6,647** 条）、CMU ARCTIC（6,798 条）、THCHS30（26,776 条） | `src/plugins/a001/adapter.py`、`tools/evaluate.py`（断点续跑/消融/信道矩阵）、`tools/clone_tts.py`（GSV 三段式防 OOM）、`tools/merge_a001_shards.py`（4090 分片合并） |
-| **a009** | `/opt/e2e-venv` + `/opt/e2e-tts-venv`（Coqui **TTS 0.22.0**）；6 TTS（5 个 LJSpeech 微调 + YourTTS 零样本）+ 5 VoxCeleb ASV（ECAPA/X-Vector/ResNet/Cam++/ERes2Net）+ DNSMOS | **英文**：LibriSpeech spk4446（70/30，`librispeech_spk4446_aligned100.jsonl`）+ `train-clean-100` 池；**中文**：AISHELL-1 S0002（`aishell_n100.jsonl`）；**法语**：CommonVoice 26.0 fr-FR（`commonvoice_fr_n100.jsonl`） | `src/plugins/a009/paper_align.py`（论文 Alg.1/2 对齐模式）、`tools/evaluate_a009.py`（落盘受保护音 + PESQ/CER/STOI/WER/SECS/RTC）、`tools/tts_clone.py`、`tools/spr_dpr.py`（双口径）、`tools/calibrate_asv_thresholds.py`、`deploy/run_a009_real_ufp.sh` |
+| **a009** | `/opt/e2e-venv` + `/opt/e2e-tts-venv`（Coqui **TTS 0.22.0**）；6 TTS（5 个 LJSpeech 微调 + YourTTS 零样本，含 Glow-TTS/神经声码器挂载修复）+ 5 VoxCeleb ASV（ECAPA/X-Vector/ResNet/Cam++/ERes2Net）+ DNSMOS | **英文**：LibriSpeech spk4446（70/30，`librispeech_spk4446_aligned100.jsonl`）+ `train-clean-100` 池；**中文**：AISHELL-1 S0002（`aishell_n100.jsonl`）；**法语**：CommonVoice 26.0 fr-FR（`commonvoice_fr_n100.jsonl`） | `src/plugins/a009/paper_align.py`（论文 Alg.1/2 对齐模式）、`tools/evaluate_a009.py`（落盘受保护音 + PESQ/CER/STOI/WER/SECS/RTC）、`tools/tts_clone.py`、`tools/spr_dpr.py`（双口径）、`tools/calibrate_asv_thresholds.py`、`deploy/run_a009_real_ufp.sh` |
 | **a090** | `/opt/e2e-a090-venv`（torch 2.3 + `speechbrain==1.0.0` + `espnet` + `pyloudnorm` + `espeak-ng 1.50` + `dragonmapper` + `codeswitch-spaeng-lid-lince`）；ToucanTTS v3 + Vocoder + GAN + VPC `asv_orig` + 本地 Whisper-large-v3 shim | **Table 2（VPC）**：VCTK 44,455 条 + LibriSpeech 已通过 `build_a090_vpc_kaldi.py --validate`（含 `vpc_data` 全量版与 `vpc_data_fast` 快速版）；**Table 3（MIAMI 西英混说）**：41 组人工标注双声道录音已通过上游 `prepare_miami.py`（34 说话人，9 个 Kaldi 目录） | `tools/a090_asr_shim.py`、`tools/a090_precompute_asr.py` + `tools/run_a090_anon.py`（两段式防 15 GB OOM）、`tools/run_a090_eval.py` + `deploy/a090_eval_vpc.yaml`、`tools/a090_b2_baseline.py`（VPC B2 McAdams 基线）、`tools/a090_eval_eer.py` |
 
 > **关键原则**：三个上游官方仓库（`third_party/{E2E-VGuard, Enkidu, speaker-anonymization}`）**零修改**，所有兼容垫片、论文对齐模式与 OOM 防护全部放在 `src/` 与 `tools/` 外层。
@@ -51,7 +51,16 @@ python tools/fetch_toucan.py
 HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/check_env.py
 ```
 
-### 1.2 本地演示服务（FastAPI + 单页前端）
+### 1.2 共享测试服务器接入规范（多人协作）
+
+若队友直接接入同一台 Linux 测试机联合验证，请遵守以下安全与防冲突约定（**切勿把服务器 IP / 密码写入 Git**）：
+
+1. **独立账号 + 公钥登录**：管理员为每位队友创建非 root 账号（`adduser <name>`），通过 `ssh-keygen -t ed25519` 交换公钥（`~/.ssh/authorized_keys`）登录，而非共享 `root` 密码。
+2. **复用共享只读资产，各跑各的克隆目录**：权重（`/opt/e2e/checkpoints`）、语料与上游库（`/opt/e2e/third_party`）以及 3 个 venv（`/opt/e2e-venv`、`/opt/e2e-tts-venv`、`/opt/e2e-a090-venv`）全局只读复用；队友在自己的 `~/e2e-vguard` 目录用软链指向共享权重/数据，避免相互覆盖输出。
+3. **15 GB 内存互斥约束**：开跑前先看 `free -h` 与 `ps aux | grep python`，**严禁**在同一 15 GB 机器上并行启动两个大模型任务，或在同一进程内同时加载 Whisper-large-v3 与 Toucan / GSV / 5 ASV（统一走两段式脚本 + `OMP_NUM_THREADS=4`）。
+4. **本地演示端口转发**（无需开放公网端口）：`ssh -L 8000:127.0.0.1:8000 <user>@<SERVER_IP>`，然后在自己电脑浏览器打开 `http://127.0.0.1:8000`。
+
+### 1.3 本地演示服务（FastAPI + 单页前端）
 
 三篇均按 `src/plugins/<slug>/adapter.py` 接入统一后端 `/api/*`，前端下拉框可切换 `a001 / a009 / a090`：
 
@@ -63,7 +72,25 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 
 ---
 
-## 2. 权重与数据（不进 Git）
+## 2. CPU 冒烟验证清单（复现前必检）
+
+以下为无 GPU 环境下的最小端到端链路自检（仅确认代码、权重、数据与评测口径跑通，不含正式复现指标）：
+
+| 论文 | 冒烟检查项 | 验证命令（Linux CPU） | 状态 |
+| --- | --- | --- | --- |
+| **公共** | 全量环境体检 + 单元测试 | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/check_env.py` & `pytest -q tests` | ✅ 已通过（`26 PASS / 0 FAIL`） |
+| **a001** | 单条/小批保护 + 指标 + 断点续跑 | `/opt/e2e-venv/bin/python tools/evaluate.py --exp paper_table --manifest libritts_train100_80_20_test --limit 2` | ✅ 已通过 |
+| **a001** | GSV 克隆权重/路径三段式 `--dry-run` | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/clone_tts.py --tts gsv --run <run_dir> --manifest libritts_train100_80_20_test --dry-run` | ✅ 已通过 |
+| **a001** | GSV 1 条真实 CPU 推理 + Whisper/ECAPA | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/clone_tts.py --tts gsv --run <run_dir> --manifest libritts_train100_80_20_test --limit 1 --whisper-model medium` | 🔄 排队验证中 |
+| **a009** | 5 ASV EER 阈值标定（短句池） | `HF_HUB_OFFLINE=1 /opt/e2e-venv/bin/python tools/calibrate_asv_thresholds.py --asv ecapa,xvector,resnet,campplus,eres2net --out results/asv_thresholds_calibrated.json` | ✅ 已通过 |
+| **a009** | 三语数据校验 + 6 TTS 推理 + 5 ASV SPR/DPR + DNSMOS + Whisper | `bash deploy/run_a009_real_ufp.sh paper 40`（分进程跑 Whisper 防 OOM） | ✅ 已通过 |
+| **a090** | VPC Kaldi（全量/快速）+ MIAMI 西英混说结构校验 | `/opt/e2e-a090-venv/bin/python tools/build_a090_vpc_kaldi.py --out /opt/e2e/third_party/data/vpc_data --validate` | ✅ 已通过 |
+| **a090** | GANmulti 两段式匿名化（ASR 预计算 + 合成） | `a090_precompute_asr.py` → `A090_SKIP_ASR=1 run_a090_anon.py` | ✅ 已通过 |
+| **a090** | `vpc_data_fast` B2 基线 + 官方 `run_a090_eval.py --step asv` 真实非 NaN EER | `tools/a090_b2_baseline.py --vpc-data .../vpc_data_fast` → `tools/run_a090_eval.py --config deploy/a090_eval_vpc.yaml --step asv` | 🔄 运行验证中 |
+
+---
+
+## 3. 权重与数据（不进 Git）
 
 大体积权重（~8 GB）与原始语料（~40 GB）通过 `.gitignore` 排除，只保留锁定清单（`weights/manifest.json`、`data/manifests/*.jsonl`）：
 
@@ -79,7 +106,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 
 ---
 
-## 3. 常用命令速查
+## 4. 常用命令速查
 
 | 任务 | 命令 |
 | --- | --- |
@@ -97,7 +124,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 
 ---
 
-## 4. 仓库目录结构
+## 5. 仓库目录结构
 
 ```text
 ├─ src/
@@ -116,7 +143,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 
 ---
 
-## 5. 已知约束与边界（复现报告声明项）
+## 6. 已知约束与边界（复现报告声明项）
 
 1. **硬件算力**：当前测试机为华为云 8 vCPU / 15 GB 无 GPU；a001 全量 6,647 条测试集需租用 RTX 4090（~181 GPU 小时）或按 80/20 协议确定性抽样；15 GB 内存下严禁将 Whisper-large-v3 与 Toucan / GSV / 多 ASV 同时常驻，需走两段式脚本。
 2. **受限数据**：a090 Table 3 的 **SEAME（LDC2015S04）** 需付费 LDC 授权，若无法获取则以 VPC（Table 2）+ **Bangor MIAMI**（Table 3 西英混说）为主。
@@ -124,7 +151,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 
 ---
 
-## 6. 引用与声明
+## 7. 引用与声明
 
 本仓库仅用于课程复现与学术研究，不对上游仓库源码做侵改。相关论文：
 - **a001**：Zhang et al., *E2E-VGuard: Adversarial Prevention for Production LLM-based End-to-End Speech Synthesis*, NeurIPS 2025.
