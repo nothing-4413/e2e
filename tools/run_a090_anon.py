@@ -22,6 +22,15 @@ import tools.a090_asr_shim as shim  # noqa: E402
 
 shim.install()
 
+# 上游 ims_asr.py / ims_prosody_extraction.py 在 import 时会调用 torch.set_num_threads(1)，
+# 这里强制恢复多线程，否则 8 vCPU 服务器只能吃满 1 核导致 5-6x 降速
+import torch as _torch  # noqa: E402
+
+_n_th = int(os.environ.get("A090_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "8")))
+if _n_th > 0:
+    _torch.set_num_threads(_n_th)
+    print(f"[a090] torch.set_num_threads({_n_th})", flush=True)
+
 if os.environ.get("A090_SKIP_ASR") == "1":
     # 阶段 2：文本已由 a090_precompute_asr.py 算好，这里不创建 ASR 模型（省 4–6 GB 内存）
     from anonymization.modules.text import speech_recognition as _sr

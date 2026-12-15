@@ -22,17 +22,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PT = ROOT / "checkpoints" / "whisper" / "large-v3.pt"
 
-# 仓库内部用 "english"/"mandarin" 这类全名，whisper 用 ISO-639-1
+# 仓库内部用 "english"/"mandarin"/"cmn"/"cs" 等命名，openai-whisper 用 ISO-639-1（None 表示自动语种检测）
 _NAME_TO_ISO = {
-    "english": "en", "mandarin": "zh", "chinese": "zh", "spanish": "es",
-    "french": "fr", "german": "de", "portuguese": "pt",
+    "english": "en", "eng": "en",
+    "mandarin": "zh", "chinese": "zh", "cmn": "zh",
+    "spanish": "es", "spa": "es",
+    "french": "fr", "fra": "fr",
+    "german": "de", "deu": "de",
+    "portuguese": "pt",
+    "cs": None, "mixed": None, "auto": None,
 }
 
 
 def _iso(x):
     if x is None:
         return None
-    return _NAME_TO_ISO.get(str(x).lower(), str(x).lower()[:2])
+    k = str(x).strip().lower()
+    if not k or k == "none":
+        return None
+    if k in _NAME_TO_ISO:
+        return _NAME_TO_ISO[k]
+    return k[:2]
 
 
 class OpenAIWhisperASR:
@@ -71,8 +81,12 @@ class OpenAIWhisperASR:
 
     def _ensure_model(self):
         if self.model is None:
+            import torch
             import whisper
 
+            n_threads = int(os.environ.get("A090_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "8")))
+            if n_threads > 0:
+                torch.set_num_threads(n_threads)
             self.model = whisper.load_model(str(self._pt),
                                             device="cpu" if "cpu" in str(self.device) else str(self.device))
         return self.model
@@ -90,16 +104,16 @@ class OpenAIWhisperASR:
         import numpy as np
 
         model = self._ensure_model()
+        kw = {"language": self.lang, "task": "transcribe", "fp16": False, "condition_on_previous_text": False}
         if isinstance(audio, (str, Path)):
-            r = model.transcribe(str(audio), language=self.lang, task="transcribe")
+            r = model.transcribe(str(audio), **kw)
         elif isinstance(audio, dict) and "array" in audio:
-            r = model.transcribe(np.asarray(audio["array"], dtype=np.float32),
-                                 language=self.lang, task="transcribe")
+            r = model.transcribe(np.asarray(audio["array"], dtype=np.float32), **kw)
         else:
             import soundfile as sf
 
             wav, _sr = sf.read(audio, dtype="float32")
-            r = model.transcribe(np.asarray(wav, dtype=np.float32), language=self.lang, task="transcribe")
+            r = model.transcribe(np.asarray(wav, dtype=np.float32), **kw)
         return r["text"].strip(), r.get("language", self.lang or "en")
 
     def recognize_speech_of_audio(self, audio_file):
@@ -121,10 +135,22 @@ class OpenAIWhisperASR:
                     items.append((it.get("utt"), it.get("spk"), it.get("raw")))
                 else:
                     items.append(tuple(it))
+        import time
+
         rows = []
-        for utt, spk, payload in items:
+        t0 = time.time()
+        total = len(items)
+        nonempty = os.environ.get("A090_NONEMPTY_TEXT", "0") == "1"
+        for idx, (utt, spk, payload) in enumerate(items, 1):
             text, _ = self._one(payload)
-            rows.append((str(utt), str(spk), f"{self.utt_start_token}{text.strip()}{self.utt_end_token}"))
+            clean = " ".join(text.split())
+            if not clean and nonempty:
+                clean = "uh"
+            rows.append((str(utt), str(spk), f"{self.utt_start_token}{clean}{self.utt_end_token}"))
+            if idx == 1 or idx % 25 == 0 or idx == total:
+                el = time.time() - t0
+                eta = el / idx * (total - idx)
+                print(f"[whisper] {idx}/{total} elapsed={el:.1f}s eta={eta:.0f}s", flush=True)
 
         # 直接写 kaldi 格式，避免依赖 Text 类的内部顺序（之前出现过 text/utt2spk 键错位）
         from pathlib import Path as _P
@@ -151,10 +177,85 @@ class OpenAIWhisperASR:
 
 
 def install() -> None:
-    """把仓库里的 WhisperASR 换成上面的本地实现（幂等）。"""
+    """把仓库里的 WhisperASR 换成上面的本地实现，并修补单语 LanguageTextProcessing（幂等）。"""
+    import torch
     import anonymization.modules.text.recognition.whisper as wmod
     import anonymization.modules.text.speech_recognition as smod
+    import utils.text_lang_detection as tld
+    from utils import LANGS_SHORT_TO_LONG_CODE
+
+    # 上游 ims_asr.py / ims_prosody_extraction.py 在 import 时硬编码 torch.set_num_threads(1)，
+    # 会把 8 核服务器锁成单核（降速 5-6x）；当设置 A090_NUM_THREADS 时阻止上游降回单线程
+    want_th = int(os.environ.get("A090_NUM_THREADS", "0"))
+    if want_th > 1 and not getattr(torch, "_e2e_threads_locked", False):
+        _orig_set = torch.set_num_threads
+        _orig_set(want_th)
+
+        def _guarded_set_num_threads(n: int) -> None:
+            if n <= 1:
+                return
+            _orig_set(n)
+
+        torch.set_num_threads = _guarded_set_num_threads
+        torch._e2e_threads_locked = True
+        print(f"[a090] locked torch.set_num_threads({want_th}) (ignoring upstream 1-thread override)", flush=True)
 
     wmod.WhisperASR = OpenAIWhisperASR
     smod.WhisperASR = OpenAIWhisperASR
+
+    if not getattr(tld.LanguageTextProcessing, "_e2e_mono_patched", False):
+        _orig_init = tld.LanguageTextProcessing.__init__
+
+        def _mono_friendly_init(self, cs_languages, device="cpu"):
+            norm = [LANGS_SHORT_TO_LONG_CODE.get(lg, lg) if len(lg) == 2 else lg for lg in cs_languages]
+            if len(set(norm)) == 1:
+                only = norm[0]
+                self.lid = None
+                self.separate_lang_substrings = lambda text, _l=only: [(_l, text.strip())] if text.strip() else []
+                return
+            _orig_init(self, cs_languages, device=device)
+
+        tld.LanguageTextProcessing.__init__ = _mono_friendly_init
+        tld.LanguageTextProcessing._e2e_mono_patched = True
+
+    # 修补上游 asr_metrics.py 中 `'zh' in self.languages` / `lang == 'zh'` 与 `cmn` 不匹配的 bug：
+    # 上游 __init__ 已把 'zh' 转为 'cmn'，导致繁转简和中文按字切分(MER/CER)都失效
+    try:
+        import chinese_converter
+        from evaluation.utility.asr import asr_metrics as _am
+
+        if not getattr(_am.ASRMetrics, "_e2e_cmn_patched", False):
+            def _fixed_plain_text_key(self, utterance):
+                utterance = " ".join([t for t in utterance.split(" ") if "<unk>" not in t])
+                if self.convert_to_pinyin:
+                    from pypinyin import pinyin
+                    converted = " ".join([a[0] for a in pinyin(utterance)])
+                    token_list = [c for c in converted if c.isalnum() or c.isspace()]
+                    return "".join(token_list).lower().strip().split()
+                if "zh" in self.languages or "cmn" in self.languages:
+                    simplified = chinese_converter.to_simplified(utterance)
+                else:
+                    simplified = utterance
+                lang_substrings = self.langtextprocess.separate_lang_substrings(simplified)
+                if self.convert_to_phones:
+                    return self._phonemize_tokens(lang_substrings)
+                tokens = []
+                for lg, substring in lang_substrings:
+                    lg_norm = LANGS_SHORT_TO_LONG_CODE.get(lg, lg)
+                    if lg_norm in ("zh", "cmn"):
+                        chars = [t for t in substring if t.isalnum()]
+                        if chars:
+                            tokens.extend(chars)
+                    else:
+                        sub = "".join([c.lower() for c in substring if c.isalnum() or c.isspace()])
+                        words = [w for w in sub.split(" ") if w]
+                        if words:
+                            tokens.extend(words)
+                return tokens
+
+            _am.ASRMetrics._plain_text_key = _fixed_plain_text_key
+            _am.ASRMetrics._e2e_cmn_patched = True
+    except Exception:
+        pass
+
     print("[a090] WhisperASR -> local openai-whisper (.pt)")
