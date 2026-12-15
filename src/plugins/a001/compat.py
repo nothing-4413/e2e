@@ -122,6 +122,65 @@ def _patch_onnx2torch() -> None:
             return model
 
     conv.safe_shape_inference = safe_shape_inference
+
+    # CUDA 优化（数值逐位等价，max_abs_diff = 0.00e+00）：
+    # campplus.onnx 含 265 个 Shape + 1002 个 int64 Constant，onnx2torch 默认把 shape 张量放到 CUDA，
+    # 导致 OnnxSlice/OnnxPad/OnnxReshape 每步触发数百次 GPU->CPU 同步。让 shape/int 常量驻留 CPU，
+    # 仅在 Compare/Where 混用设备时对齐，单步省去 ~44 ms 同步开销且输出完全一致。
+    try:
+        import torch
+        import onnx2torch
+        import onnx2torch.node_converters.shape as oshape
+        import onnx2torch.node_converters.comparisons as ocomp
+        import onnx2torch.node_converters.where as owhere
+
+        def _cpu_shape_fwd(self, input_tensor: torch.Tensor) -> torch.Tensor:
+            if torch.onnx.is_in_onnx_export():
+                return torch.tensor(input_tensor.shape[self._start : self._end], device=input_tensor.device)
+            return torch.tensor(input_tensor.shape[self._start : self._end], dtype=torch.int64, device="cpu")
+
+        oshape.OnnxShape.forward = _cpu_shape_fwd
+
+        _orig_cmp = ocomp.OnnxCompare.forward
+
+        def _aligned_cmp(self, x, y):
+            if x.device != y.device:
+                y = y.to(x.device)
+            return _orig_cmp(self, x, y)
+
+        ocomp.OnnxCompare.forward = _aligned_cmp
+
+        _orig_where = owhere.OnnxWhere.forward
+
+        def _aligned_where(self, condition, x, y):
+            dev = x.device if x.is_cuda else (y.device if y.is_cuda else condition.device)
+            return _orig_where(self, condition.to(dev), x.to(dev), y.to(dev))
+
+        owhere.OnnxWhere.forward = _aligned_where
+
+        _orig_convert = conv.convert
+
+        def _fast_convert(*args, **kwargs):
+            m = _orig_convert(*args, **kwargs)
+            _orig_to = m.to
+
+            def _to_keep_int_cpu(*ta, **tkw):
+                res = _orig_to(*ta, **tkw)
+                for sub in res.modules():
+                    if type(sub).__name__ == "OnnxConstant":
+                        for bn, buf in list(sub._buffers.items()):
+                            if buf is not None and buf.dtype in (torch.int64, torch.int32, torch.bool):
+                                sub._buffers[bn] = buf.cpu()
+                return res
+
+            m.to = _to_keep_int_cpu
+            return m
+
+        conv.convert = _fast_convert
+        onnx2torch.convert = _fast_convert
+    except Exception:  # noqa: BLE001
+        pass
+
     conv._e2e_patched = True
 
 

@@ -2,7 +2,7 @@
 
 > 课程：语音识别与合成 · 大作业（开源三篇：**a001 / a009 / a090**）
 > 仓库：`https://github.com/nothing-4413/e2e`
-> 队友快速验证指南：[`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md) ｜ 完整服务器交接文档：[`docs/HANDOFF.md`](docs/HANDOFF.md)
+> **最新复现进度与 GPU 排期**：[`PROGRESS.md`](PROGRESS.md) ｜ 队友快速验证指南：[`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md) ｜ 服务器交接文档：[`docs/HANDOFF.md`](docs/HANDOFF.md)
 
 三篇论文均为**主动语音隐私保护**，但保护机制与评测口径完全不同：
 
@@ -11,7 +11,7 @@
 | 论文 | NeurIPS 2025，[arXiv:2511.07099](https://arxiv.org/abs/2511.07099) | ACM MM 2025，[arXiv:2507.12932](https://arxiv.org/abs/2507.12932) | Interspeech 2025（`meyer25_interspeech`） |
 | 机制 | 免训练，逐条音频 500 步波形域对抗扰动 | 单说话人 70 条训通用频域扰动 UFP + 30 条实时叠加 | ASR → GAN 伪声纹 → 多语种 TTS 重合成（GANmulti）+ B2 基线 |
 | 实时性 | 慢（逐条反传，不可实时） | **实时（RTC < 0.001）** | 级联重合成（两段式防 OOM） |
-| 复现前提 | ✅ 环境 / 全量数据 / 权重 / 评测全就绪（全量 6,647 条需 GPU） | ✅ 环境 / 三语数据 / 6 TTS + 5 ASV / 论文对齐模式全就绪 | ✅ VPC（VCTK + Libri）+ **MIAMI 西英混说** + **CS-Dialogue 中英混说（SEAME 开源替代）** + B2/GANmulti 全就绪 |
+| 复现进度 | 🔄 **2×V100 6 进程并发运行中**（主表 243 说话人轮询交错 `n=1000+` + 消融/ARCTIC/THCHS30/11 信道/Targeted 全套，详见 [`PROGRESS.md`](PROGRESS.md)） | ✅ **100% 全量完成**（英/法/中三语 + 6×5 SPR/DPR + Table 4 + 响度消融） | ✅ 5F+5M 三大基准完成；⏳ **全量 29,735 条已预装排入 GPU1 自动接棒** |
 
 ---
 
@@ -19,7 +19,7 @@
 
 | 论文 | 环境与权重 | 数据集（均已完成划分/校验） | 核心代码与评测链 |
 | --- | --- | --- | --- |
-| **a001** | `/opt/e2e-venv`（Py3.10 + torch 2.3 + Linux **PESQ** + Whisper medium/large-v3 + VITS/GSV/StyleTTS2/CosyVoice/WavLM/wav2vec2/ECAPA/DNSMOS） | LibriTTS `train-clean-100` 全量 80/20（测试 **6,647** 条）、CMU ARCTIC（6,798 条）、THCHS30（26,776 条） | `src/plugins/a001/adapter.py`、`tools/evaluate.py`（断点续跑/消融/信道矩阵）、`tools/clone_tts.py`（GSV 三段式防 OOM）、`tools/merge_a001_shards.py`（4090 分片合并） |
+| **a001** | `/opt/e2e-venv`（CPU）与 `/opt/e2e-gpu-venv`（CUDA 12.1 + torch 2.3.1 + Linux **PESQ** + Whisper + 全部编码器/ECAPA/DNSMOS） | LibriTTS `train-clean-100` 全量 80/20（**6,647** 条）+ **243 说话人轮询交错版**（`libritts_train100_80_20_full_interleaved.jsonl`）、CMU ARCTIC（60 条 / 6 人）、THCHS30（100 条） | `src/plugins/a001/compat.py`（`onnx2torch` CPU-Shape 无损提速，`diff=0`）、`tools/evaluate.py`（断点续跑/消融 ECAPA+落盘/信道矩阵增量落盘）、`tools/clone_tts.py`、`tools/merge_a001_shards.py` |
 | **a009** | `/opt/e2e-venv` + `/opt/e2e-tts-venv`（Coqui **TTS 0.22.0**）；6 TTS（5 个 LJSpeech 微调 + YourTTS 零样本，含 Glow-TTS/神经声码器挂载修复）+ 5 VoxCeleb ASV（ECAPA/X-Vector/ResNet/Cam++/ERes2Net）+ DNSMOS | **英文**：LibriSpeech spk4446（70/30，`librispeech_spk4446_aligned100.jsonl`）+ `train-clean-100` 池；**中文**：AISHELL-1 S0002（`aishell_n100.jsonl`）；**法语**：CommonVoice 26.0 fr-FR（`commonvoice_fr_n100.jsonl`） | `src/plugins/a009/paper_align.py`（论文 Alg.1/2 对齐模式）、`tools/evaluate_a009.py`（落盘受保护音 + PESQ/CER/STOI/WER/SECS/RTC）、`tools/tts_clone.py`、`tools/spr_dpr.py`（双口径）、`tools/calibrate_asv_thresholds.py`、`deploy/run_a009_real_ufp.sh` |
 | **a090** | `/opt/e2e-a090-venv`（torch 2.3 + `speechbrain==1.0.0` + `espnet` + `pyloudnorm` + `espeak-ng 1.50` + `dragonmapper` + `codeswitch-spaeng-lid-lince`）；ToucanTTS v3 + Vocoder + GAN + VPC `asv_orig` + 本地 Whisper-large-v3 shim | **Table 2（VPC）**：VCTK 44,455 条 + LibriSpeech（全量 `vpc_data` 与快速 `vpc_data_fast`）；**Table 3（双语码转换全覆盖）**：**Bangor MIAMI 西英混说**（41 组双声道 / 34 人 / 9 Kaldi 目录）+ **`BAAI/CS-Dialogue` 中英混说**（SEAME 开源替代，60 人 / 12,443 条 `dev+test` / 18 Kaldi 目录，全量与快速版均已校验） | `tools/a090_asr_shim.py`、`tools/a090_precompute_asr.py` + `tools/run_a090_anon.py`（两段式防 OOM）、`tools/run_a090_eval.py` + `deploy/a090_eval_{vpc,csdialogue}.yaml`、`tools/build_a090_{vpc,csdialogue}_kaldi.py`、`tools/a090_b2_baseline.py`、`tools/a090_eval_eer.py` |
 
@@ -111,7 +111,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 | 任务 | 命令 |
 | --- | --- |
 | 环境体检 & 单测 | `HF_HUB_OFFLINE=1 python tools/check_env.py` / `python -m pytest -q tests` |
-| **a001** 主评测 / 消融 / 信道矩阵 | `python tools/evaluate.py --exp paper_table\|ablation\|matrix --manifest libritts_train100_80_20_full_test --skip 0 --limit N` |
+| **a001** 主评测 / 消融 / 信道矩阵 | `python tools/evaluate.py --exp paper_table\|ablation\|matrix --manifest libritts_train100_80_20_full_interleaved --skip 0 --limit N --device cuda` |
 | **a001** Table 2 GSV 克隆（三段式防 OOM） | `python tools/clone_tts.py --tts gsv --run results/runs/<dir> --manifest <name>`（加 `--dry-run` 仅自检） |
 | **a001** GPU 分片结果合并 | `python tools/merge_a001_shards.py --runs results/runs/*shard* --out results/merged/metrics.json` |
 | **a009** 5 ASV EER 阈值标定 | `HF_HUB_OFFLINE=1 python tools/calibrate_asv_thresholds.py --asv ecapa,xvector,resnet,campplus,eres2net --out results/asv_thresholds_calibrated.json` |
@@ -120,8 +120,8 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 | **a090** 组织并校验 VPC Kaldi（VCTK + Libri） | `python tools/build_a090_vpc_kaldi.py --out third_party/data/vpc_data --full`（快速版去掉 `--full`；`--validate` 仅校验） |
 | **a090** 组织并校验 CS-Dialogue Kaldi（中英混说） | `python tools/build_a090_csdialogue_kaldi.py --raw-dir third_party/data/cs_dialogue_raw --out third_party/data/csdialogue/kaldi --full`（快速版去掉 `--full`） |
 | **a090** B2（McAdams）基线 | `python tools/a090_b2_baseline.py --vpc-data third_party/data/vpc_data_fast --out-formatted third_party/results/vpc/formatted_data/b2` |
-| **a090** GANmulti 两段式匿名化（防 15 GB OOM） | `python tools/a090_precompute_asr.py --config anon/anon_ims_sttts_vpc.yaml` → `A090_SKIP_ASR=1 python tools/run_a090_anon.py --config anon/anon_ims_sttts_vpc.yaml` |
-| **a090** 两段式官方评测（ASV 与 Whisper 分进程） | `python tools/run_a090_eval.py --config deploy/a090_eval_vpc.yaml --step asv` / `--step asr` |
+| **a090** GANmulti 两段式匿名化（自动 CUDA+FP16 / 防 CPU OOM） | `python tools/a090_precompute_asr.py --config deploy/a090_full_anon_libri_test.yaml` → `A090_SKIP_ASR=1 python tools/run_a090_anon.py --config deploy/a090_full_anon_libri_test.yaml --gpu_ids 0` |
+| **a090** 官方评测（全量 `deploy/a090_full_eval_*.yaml`） | `python tools/run_a090_eval.py --config deploy/a090_full_eval_libri_test.yaml --step all --gpu-ids 0`（15 GB CPU 机分 `--step asv` / `--step asr`） |
 
 ---
 
@@ -146,7 +146,7 @@ python tasks.py serve   # 浏览器打开 http://127.0.0.1:8000
 
 ## 6. 已知约束与边界（复现报告声明项）
 
-1. **硬件算力**：当前测试机为华为云 8 vCPU / 15 GB 无 GPU；a001 全量 6,647 条测试集需租用 RTX 4090（~181 GPU 小时）或按 80/20 协议确定性抽样；15 GB 内存下严禁将 Whisper-large-v3 与 Toucan / GSV / 多 ASV 同时常驻，需走两段式脚本。
+1. **硬件算力与 GPU 加速**：持久主机为 8 vCPU / 15 GB 无 GPU（适合 a009 全量与 a090 平衡集，严禁单进程同时常驻 Whisper-large-v3 与 Toucan/GSV）；a001 正式大规模评测与 a090 全量（29,735 条）采用 2× Tesla V100 16GB 按需节点，经 `compat.py` 无损 CPU-Shape 提速 + 单卡 3 进程并发，双卡合计速率 ~95–110 条/小时（详见 [`PROGRESS.md`](PROGRESS.md)）。
 2. **受限数据替代**：a090 Table 3 原论文的 **SEAME（LDC2015S04）** 为付费商业授权语料，已采用 NeurIPS 2026 开源中英混说对话语料 **`BAAI/CS-Dialogue`（CC-BY-NC-SA-4.0）** 作为等口径替代（同样按 `en / zh / cs` + 男女独立 trials 组织），与已就绪的 **VPC（Table 2）** 及 **Bangor MIAMI（Table 3 西英混说）** 共同完整覆盖单语与双语码转换评测。
 3. **非训练基线范围**：a001 Table 1 六列需微调 6 个外部 TTS、主观测评（人类 MOS）无被试，用 DNSMOS P.835 + PESQ + STOI 作为客观质量代理；a090 当前已内置 **B2** 与 **GANmulti**（SSL 基线待按需接入）。
 

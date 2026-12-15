@@ -104,7 +104,8 @@ class OpenAIWhisperASR:
         import numpy as np
 
         model = self._ensure_model()
-        kw = {"language": self.lang, "task": "transcribe", "fp16": False, "condition_on_previous_text": False}
+        use_fp16 = "cuda" in str(self.device)
+        kw = {"language": self.lang, "task": "transcribe", "fp16": use_fp16, "condition_on_previous_text": False}
         if isinstance(audio, (str, Path)):
             r = model.transcribe(str(audio), **kw)
         elif isinstance(audio, dict) and "array" in audio:

@@ -41,8 +41,11 @@ def main() -> int:
     asr_cfg = config["modules"]["asr"]
     out_root = asr_cfg["results_path"]
 
+    import torch
+
     asr_lang = asr_cfg["lang"] if "lang" in asr_cfg else config.get("lang")
-    asr = shim.OpenAIWhisperASR(model_path=asr_cfg["model_path"], device="cpu",
+    asr_dev = os.environ.get("A090_DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
+    asr = shim.OpenAIWhisperASR(model_path=asr_cfg["model_path"], device=asr_dev,
                                 lang=asr_lang, utt_start_token=asr_cfg.get("utt_start_token", ""),
                                 utt_end_token=asr_cfg.get("utt_end_token", ""),
                                 languages=asr_cfg.get("languages"),

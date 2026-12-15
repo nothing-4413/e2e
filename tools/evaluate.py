@@ -162,9 +162,10 @@ def exp_paper_table(args, adapter: A001Adapter, rows: list[dict], run: Run) -> N
 
 
 def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
-    """Table 4 的不可感知性列：{完整, w/o Lfea, w/o Lasr, w/o Lpsy&L2}。"""
+    """Table 4 的不可感知性+防护双维度消融：{完整, w/o Lfea, w/o Lasr, w/o Lpsy&L2}。"""
     from src.plugins.a001.ablation import build_class, save_diff
 
+    emb = SpeakerEmbedder.get(device=adapter.device, savedir=os.path.join(ROOT, "checkpoints", "ecapa"))
     variants = args.variants.split(",") if args.variants else ["full", "no_fea", "no_asr", "no_psy_l2"]
     out = {}
     for variant in variants:
@@ -178,7 +179,7 @@ def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None
                                     max_items=CONFIG.epochs, device=adapter.device)
         finally:
             os.chdir(cwd)
-        sigs, texts = [], []
+        sigs, texts, sims = [], [], []
         for i, row in enumerate(rows):
             audio = _prepare(row["path"])
             # 消融对照必须"只改损失项"：种子若带 variant 名，4 个变体的初始 δ 和
@@ -187,13 +188,18 @@ def exp_ablation(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None
             sigs.append(_signal_metrics(audio, adv))
             texts.append((adapter.transcribe(audio, engine="target"),
                           adapter.transcribe(adv, engine="target")))
+            c16, a16 = resample(audio, CONFIG.metric_sr), resample(adv, CONFIG.metric_sr)
+            sims.append(emb.similarity(c16.wav, a16.wav, sr=CONFIG.metric_sr))
         out[variant] = {
             "snr_db": _clean(mean([s["snr_db"] for s in sigs])),
             "pesq": _clean(mean([s["pesq"] for s in sigs])),
             "stoi": _clean(mean([s["stoi"] for s in sigs])),
             "asr_wer": round(mean([wer(a, b) for a, b in texts]), 4),
+            "sim_orig_vs_protected": _clean(mean(sims)),
         }
-        print(f"[ablation] {variant}: {out[variant]}")
+        print(f"[ablation] {variant}: {out[variant]}", flush=True)
+        run.metrics["metrics"] = out
+        run.write()
     adapter._defender = None
     run.metrics["metrics"] = out
 
@@ -229,7 +235,21 @@ def exp_matrix(args, adapter: A001Adapter, rows: list[dict], run: Run) -> None:
                 # 改长度的攻击（speed/crop）下波形 SNR 没有意义，记 null 而不是负值
                 "snr_db": snr_db(adv.wav, attacked.wav) if same_len else None,
             })
-        print(f"[matrix] sample {i + 1}/{len(rows)} protected, {len(kinds)} attacks applied")
+        print(f"[matrix] sample {i + 1}/{len(rows)} protected, {len(kinds)} attacks applied", flush=True)
+        if (i + 1) % 5 == 0 or (i + 1) == len(rows):
+            _conds = []
+            for _k, _vals in per_kind.items():
+                _keeps = [1.0 if _v["wer_vs_orig"] > 0.5 else 0.0 for _v in _vals]
+                _conds.append({
+                    "attack": _k,
+                    "n": len(_vals),
+                    "wer_vs_orig": round(mean([_v["wer_vs_orig"] for _v in _vals]), 4),
+                    "wer_vs_target": round(mean([_v["wer_vs_target"] for _v in _vals]), 4),
+                    "keep_rate": round(mean(_keeps), 3),
+                    "snr_db": round(mean([_v["snr_db"] for _v in _vals]), 3),
+                })
+            run.metrics["conditions"] = _conds
+            run.write()
 
     conditions = []
     for kind, vals in per_kind.items():
