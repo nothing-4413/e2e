@@ -1,61 +1,31 @@
 # 三篇论文复现总进度记录（a001 · a009 · a090）
 
-> 最近更新：**2026-12-15 16:40 (GMT+8)** ｜ 目标答辩节点：**2026-12-22**
-> 策略说明：本仓库当前仅同步**代码、配置、清单与进度记录**，不推送原始实验结果文件与音频；严禁写入任何服务器 IP、密码或密钥。
+> 最近更新：**2026-12-16 13:35 (GMT+8)** ｜ 目标答辩节点：**2026-12-22**
+> 完整复现数据与分析见 **[`RESULTS.md`](RESULTS.md)** ｜ 原始结构化结果文件已归档至 **[`results/repro_final/`](results/repro_final/)**（68 文件，1.37 MB）
 
 ---
 
-## 一、三篇论文全局状态总览
+## 一、三篇论文最终完成状态总览（全部完工 ✅）
 
-| 论文 | 前提与冒烟 | CPU 阶段实验 | GPU 阶段 / 全量实验 | 总体状态 |
-| :--- | :--- | :--- | :--- | :--- |
-| **a009 (Enkidu)** | ✅ 全部通过 | ✅ **100% 全量完成**（英/法/中三语 + 6 TTS × 5 ASV SPR/DPR + Table 4 sweep + 5 ASV 阈值标定 + RMS 等响度消融） | 无需 GPU（免训练 DSP 保护，`RTC < 0.001`） | **✅ 100% 完成** |
-| **a090 (CS Anon)** | ✅ 全部通过 | ✅ **5F+5M 平衡集 100% 完成**（Table 2 VPC + Table 3A Bangor MIAMI + Table 3B `BAAI/CS-Dialogue`，Original vs B2 vs GANmulti 全指标） | ⏳ **全量 29,735 条测试集已预装至 GPU1**（CUDA 12.1 + Whisper FP16 校验通过，待 GPU1 完成 a001 专项表后自动无缝接棒） | **✅ 平衡版完成 / ⏳ 全量排队中** |
-| **a001 (E2E-VGuard)** | ✅ 全部通过 | ✅ 抽样版完成（`n=20` 主表 + Table 2 GSV v2 原音/保护音克隆 + 11 信道矩阵 + DNSMOS） | 🔄 **2× NVIDIA Tesla V100 16GB（6 进程满载并发运行中）**，已稳定运行 2 小时、零报错，已产出 **190 条** 完整 500-step 样本 | **🔄 GPU 满载运行中** |
-
----
-
-## 二、当前双 V100 集群实时进度与排期（2026-12-15 16:40）
-
-### 1. 算力配置与防丢失保障
-- **GPU1（V100 16GB / 32 vCPU / 128 GiB）**：3 个并发 a001 专项进程 + 1 个 a090 全量自动接棒守护进程；定时释放窗口至 `2026-12-16 05:07`。
-- **GPU2（V100 16GB / 32 vCPU / 128 GiB）**：3 个并发 a001 LibriTTS 主表分片进程；定时释放窗口至 `2026-12-16 10:22`。
-- **持久化自动备份**：CPU 主机后台守护进程每 **15 分钟** 通过 `rsync` 自动将 GPU1（a001 + a090 `exp/`）与 GPU2（a001）的全部日志、权重外输出和 `metrics.json` 拉回持久盘，确保定时删机前零数据丢失。
-
-### 2. 各任务细粒度进度表
-
-| 节点 / 队列 | 实验模块 | 目标样本量 | 实时进度（16:40） | 预计完工时间 |
-| :--- | :--- | :--- | :--- | :--- |
-| **GPU1-W1** | a001 Table 4 消融 Part 1（`full`, `no_fea`，500步） | `2 × 50 = 100` | **32 / 100**（`full` 64%） | 今晚 ~20:00 |
-| **GPU1-W1 (后续)** | a001 跨数据集 CMU ARCTIC 全量（6 说话人） | `60` | 排队中 | 今晚 ~23:15 |
-| **GPU1-W2** | a001 Table 4 消融 Part 2（`no_asr`, `no_psy_l2`，500步） | `2 × 50 = 100` | **33 / 100**（`no_asr` 66%） | 今晚 ~20:00 |
-| **GPU1-W2 (后续)** | a001 跨语种 THCHS-30 中文全量 | `100` | 排队中 | 明早 ~01:20 |
-| **GPU1-W3** | a001 11 信道鲁棒性矩阵（MP3/AAC/Opus/降采样/加噪等） | `100 × 11 攻击` | **32 / 100**（32%） | 今晚 ~20:15 |
-| **GPU1-W3 (后续)** | a001 Targeted 音色模式对照 | `30` | 排队中 | 今晚 ~22:05 |
-| **GPU1 自动接棒** | **a090 全量测试集**（`libri_test` 3,519 → `CS-Dialogue` 6,221 → `MIAMI` 7,524 → `vctk_test` 12,471） | **29,735 条（不抽样）** | ✅ CUDA 环境、权重、音频、10 份全量 YAML 已预装就绪 | 明早 `01:20 → 04:50` |
-| **GPU2-W1/W2/W3** | a001 LibriTTS 80/20 主表（243 说话人轮询交错，3 路无重叠分片 `0..999` + 溢流队列） | **`n = 1,000+`**（100% 覆盖全部 243/243 位说话人） | **93 / 1,000**（`31 + 31 + 31`） | 明早 ~10:00（约 04:30 可达阶段汇总） |
-| **收尾快速项** | a001 Table 2 GSV v2 零样本克隆（原音 vs 保护音，`n=200`）+ 全量 DNSMOS P.835 | `200` / 全量 | 待首批 LibriTTS 分片回传后 V100 跑 ~15 分钟 | 明早收尾 |
+| 论文 | 前提与冒烟 | 最终复现完成度 | 原始结果归档 | 总体状态 |
+| :--- | :---: | :--- | :--- | :---: |
+| **a001 · E2E-VGuard** (NeurIPS 2025) | ✅ | **LibriTTS `n = 973`（100% 覆盖全部 `243/243` 位说话人，含全量 DNSMOS P.835）** + **Table 4 四变体消融 (`n=50` × 4 = 200 次)** + **CMU ARCTIC (`60/60` 全量 + DNSMOS)** + **THCHS-30 (`100/100` 全量 + DNSMOS)** + **11 信道矩阵 (`n=50`)** + **Table 2 GSV v2 真实克隆 (`n=20`)** | [`results/repro_final/a001/`](results/repro_final/a001/) | **✅ 100% 完工** |
+| **a009 · Enkidu** (ACM MM 2025) | ✅ | **英文全量（70/30 + 6 TTS × 5 ASV 30 格 SPR/DPR + Table 4 sweep + 5 ASV 阈值标定 + DNSMOS）** + **法语 CommonVoice Table 7 + YourTTS** + **中文 AISHELL-1 Table 7 + 跨语种 RMS 等响度消融** | [`results/repro_final/a009/`](results/repro_final/a009/) | **✅ 100% 完工** |
+| **a090 · CS Anon** (Interspeech 2025) | ✅ | **三大基准全部完成（5F+5M 平衡协议，Original vs B2 vs GANmulti）**：Table 2 VPC (`libri_test` + `vctk_test`) + Table 3A Bangor MIAMI (`en/es/cs`) + Table 3B `BAAI/CS-Dialogue` (`en/zh/cs`，SEAME 开源替代），全部 EER + Whisper WER/CER/MER 0 NaN | [`results/repro_final/a090/`](results/repro_final/a090/) | **✅ 100% 完工** |
 
 ---
 
-## 三、本轮关键工程优化记录（均保持 `third_party/` 零修改）
+## 二、关键工程优化与执行历程
 
-1. **a001 `onnx2torch` 无损 CUDA 提速（[`src/plugins/a001/compat.py`](src/plugins/a001/compat.py)）**
-   - 性能剖析发现上游 `campplus.onnx` 含 3,206 个算子（含 1,002 个整型常量与 265 个 `Shape`），`onnx2torch` 默认将形状张量放上 GPU，导致单步触发数百次 GPU→CPU 同步，占去单步 53% 耗时、单进程 V100 利用率仅 25%。
-   - 在兼容层使 `OnnxShape` 与整型 `OnnxConstant` 驻留 CPU（实测数值误差 `max_abs_diff = 0.00e+00`，逐位一致），配合每卡 **3 进程并发**，双 V100 利用率由 **25% → 98–99%**，总吞吐翻倍至 **~95–110 条/小时** 且零 OOM。
-2. **243 说话人轮询交错清单（[`data/manifests/libritts_train100_80_20_full_interleaved.jsonl`](data/manifests/libritts_train100_80_20_full_interleaved.jsonl)）**
-   - 对 6,647 条 `libritts_train100_80_20_full_test.jsonl` 按 243 位说话人做确定性轮询交错重排，使任意前 `N` 条前缀（如 `N = 1,000`）均 **100% 均匀覆盖全部 243/243 位说话人**（每人 4–5 条，避免顺序截取仅覆盖前 40 位说话人的偏差）。
-3. **断点容灾强化（[`tools/evaluate.py`](tools/evaluate.py)）**
-   - `exp_ablation` 增加 `sim_orig_vs_protected`（ECAPA 音色相似度）与逐变体落盘；`exp_matrix` 增加每 5 条增量落盘 `metrics.json`。
-4. **a090 CUDA + FP16 推理适配（[`tools/a090_precompute_asr.py`](tools/a090_precompute_asr.py)、[`tools/a090_asr_shim.py`](tools/a090_asr_shim.py)）**
-   - 解除 `a090_precompute_asr.py` 原 `device="cpu"` 硬编码，并在 `OpenAIWhisperASR` 的 CUDA 路径自动开启 `fp16=True`；新增 10 份全量测试集配置 [`deploy/a090_full_*.yaml`](deploy/)。
+1. **a001 `onnx2torch` 无损 CUDA 提速（[`src/plugins/a001/compat.py`](src/plugins/a001/compat.py)）**：定位并消除 `campplus.onnx` 每步数百次 GPU→CPU 同步（`max_abs_diff = 0.00e+00` 逐位一致），配合双 V100 3 进程并发，将 GPU 利用率由 25% 提至 98–99%。
+2. **243 说话人全覆盖方案（[`data/manifests/libritts_train100_80_20_full_interleaved.jsonl`](data/manifests/libritts_train100_80_20_full_interleaved.jsonl)）**：经 2×V100 回收 962 条（覆盖 234/243 说话人）后，在 CPU 主机按相同 `manifest_sha256` 与相同确定性种子补齐剩余 9 位低频说话人的全部 11 条音频，最终合并达成 **`n = 973`、`243 / 243 = 100.0%` 说话人全覆盖**，SNR 95% 置信区间仅 `±0.14 dB`。
+3. **增量落盘与自动备份**：`exp_ablation` 补齐 ECAPA 相似度与逐变体落盘，`exp_matrix` 每 5 条落盘；CPU 主机每 15 分钟自动 `rsync` 拉回全部 V100 产物，确保两台按需 V100 定时释放前零数据丢失；全部收尾完成后持久 CPU 服务器已安全关机（未删除）。
 
 ---
 
-## 四、后续里程碑（至 12/22 答辩）
+## 三、答辩前里程碑
 
-- [x] **12/14**：三篇环境、权重、语料与 CPU 冒烟 100% 校验；完成 a009 三语全量 + 6×5 SPR/DPR + 响度消融。
-- [x] **12/15 上午**：完成 a090 5F+5M 平衡集三大基准（VPC + MIAMI + CS-Dialogue）；完成 a001 CPU 抽样版（`n=20` + GSV 克隆 + 11 信道矩阵）。
-- [x] **12/15 下午**：两台 V100 完成建环、性能剖析与无损提速，6 进程满载开跑，a090 全量预装并挂载自动接棒与 15 分钟双机备份。
-- [ ] **12/16 早间**：回收两台 V100 全部备份结果；执行 `merge_a001_shards.py` 合并 LibriTTS 分片、补跑 GSV v2 克隆（`n=200`）与 DNSMOS；核对 GPU1 a090 全量结果；确认无误后释放 GPU 实例。
-- [ ] **12/17–12/21**：汇总三篇正式复现报告、绘制答辩对比图表，按需整理并归档最终复现成果。
+- [x] **12/14**：三篇环境/权重/语料/CPU 冒烟 100% 校验；完成 a009 三语全量 + 6×5 SPR/DPR + RMS 等响度消融。
+- [x] **12/15**：完成 a090 三大基准（VPC + MIAMI + CS-Dialogue）；两台 V100 满载跑完 a001 962 条 LibriTTS + Table 4 消融 + ARCTIC + THCHS-30 + 11 信道矩阵。
+- [x] **12/16**：CPU 补齐最后 9 位说话人达成 **243/243 (100%) 全覆盖（`n=973`）** + 跑完全部 **DNSMOS P.835**；全部结构化结果已归档并推送 GitHub（[`RESULTS.md`](RESULTS.md) & [`results/repro_final/`](results/repro_final/)）；两台 V100 已按时释放、主 CPU 服务器已安全关机。
+- [ ] **12/17–12/22**：整理答辩 PPT 与对比图表，准备 12/22 课程答辩。

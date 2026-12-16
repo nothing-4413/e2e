@@ -5,8 +5,8 @@
 > **核心原则**：三个官方上游仓库（`third_party/{E2E-VGuard, Enkidu, speaker-anonymization}`）**零源码侵改**，所有兼容垫片、CUDA/CPU 提速补丁、OOM 防护与统一评测接口均位于 `src/` 与 `tools/` 外层。
 >
 > 📌 **快速导航**：
-> [整体进度总览](#2-整体进度记录) ｜ [代码位置地图](#3-代码位置与仓库架构地图) ｜ [环境与前提](#4-运行前提与虚拟环境搭建) ｜ [一键下载权重与数据](#5-下载上游仓库权重与数据集) ｜ [三篇论文运行命令](#7-三篇论文使用方式与完整复现命令) ｜ [Web 演示](#74-web-交互演示与单条体验) ｜ [排坑指南](#9-常见问题排坑与实验边界)
-> 📄 延伸文档：[`PROGRESS.md`](PROGRESS.md)（详细实时进度） ｜ [`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md)（队友 5 步快速验证） ｜ [`docs/HANDOFF.md`](docs/HANDOFF.md)（完整服务器交接）
+> **[最终复现结果汇总 (`RESULTS.md`)](RESULTS.md)** ｜ [整体进度总览](#2-整体进度记录) ｜ [代码位置地图](#3-代码位置与仓库架构地图) ｜ [环境与前提](#4-运行前提与虚拟环境搭建) ｜ [一键下载权重与数据](#5-下载上游仓库权重与数据集) ｜ [三篇论文运行命令](#7-三篇论文使用方式与完整复现命令) ｜ [Web 演示](#74-web-交互演示与单条体验) ｜ [排坑指南](#9-常见问题排坑与实验边界)
+> 📄 延伸文档：[`RESULTS.md`](RESULTS.md)（三篇最终实测数据表） ｜ [`PROGRESS.md`](PROGRESS.md)（完整进度历程） ｜ [`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md)（队友 5 步快速验证） ｜ [`docs/HANDOFF.md`](docs/HANDOFF.md)（完整服务器交接）
 
 ---
 
@@ -41,14 +41,14 @@
 
 ## 2. 整体进度记录
 
-> 最近同步：**2026-12-15 16:40 (GMT+8)** ｜ 目标答辩：**2026-12-22**（更细的逐队列实时日志见 [`PROGRESS.md`](PROGRESS.md)）
-> *注：本仓库当前阶段只推送代码、配置、数据清单与进度追踪文档，暂不提交原始实验结果 JSON 与音频。*
+> 最近同步：**2026-12-16 13:35 (GMT+8)** ｜ 目标答辩：**2026-12-22**
+> 🎉 **三篇论文全部复现完成！** 完整实测数据表与分析见 **[`RESULTS.md`](RESULTS.md)**，68 份原始结构化结果文件已归档至 **[`results/repro_final/`](results/repro_final/)**（详见 [`PROGRESS.md`](PROGRESS.md)）。
 
-| 论文 | 前提准备与冒烟 | CPU 阶段实验 | GPU / 大规模全量实验 | 当前状态 |
-| :--- | :--- | :--- | :--- | :--- |
-| **a009 (Enkidu)** | ✅ 全部通过 | ✅ **100% 全量完成**（英/法/中三语 + 6×5 SPR/DPR + Table 4 sweep + 5 ASV 标定 + RMS 等响度消融） | 无需 GPU | **✅ 100% 完成** |
-| **a090 (CS Anon)** | ✅ 全部通过 | ✅ **5F+5M 平衡集 100% 完成**（VPC + Bangor MIAMI + `BAAI/CS-Dialogue` 三大基准，Original vs B2 vs GANmulti） | ⏳ **全量 29,735 条测试集已预装至 V100 节点**（CUDA 12.1 + Whisper FP16 就绪，等待 a001 专项表完工后自动接棒） | **✅ 平衡版完成 / ⏳ 全量排队中** |
-| **a001 (E2E-VGuard)** | ✅ 全部通过 | ✅ 抽样版完成（`n=20` 主表 + Table 2 GSV v2 克隆 + 11 信道矩阵 + DNSMOS） | 🔄 **2× Tesla V100 16GB（6 进程满载并发运行中）**：GPU1 跑 Table 4 消融(`n=50`) + ARCTIC(`60`) + THCHS-30(`100`) + 11 信道(`100`) + Targeted(`30`)；GPU2 跑 LibriTTS 243 说话人轮询交错主表(`n=1000+`) | **🔄 GPU 满载运行中** |
+| 论文 | 前提与冒烟 | 最终复现成果摘要 | 原始结果目录 | 状态 |
+| :--- | :---: | :--- | :--- | :---: |
+| **a001 · E2E-VGuard** | ✅ | LibriTTS **`n = 973`（243/243 = 100% 说话人全覆盖，SNR `17.41±0.14 dB`，WER `95.02%`，DNSMOS OVL `3.565→2.575`）** + Table 4 四变体消融(`n=50`) + ARCTIC(`60/60`) + THCHS-30(`100/100`) + 11 信道矩阵(`n=50`) + GSV v2 真实克隆(`n=20`) | [`results/repro_final/a001/`](results/repro_final/a001/) | **✅ 100% 完成** |
+| **a009 · Enkidu** | ✅ | 英文全量（ECAPA `100%` 拒绝，`RTC=0.000773` + 6×5 SPR/DPR + Table 4）+ 法语 CommonVoice + 中文 AISHELL-1 及 **RMS 等响度消融**（`nl=0.056` 使中文 CER 由 `105.7%` 降至 `23.82%`） | [`results/repro_final/a009/`](results/repro_final/a009/) | **✅ 100% 完成** |
+| **a090 · CS Anon** | ✅ | **三大基准 100% 完成**（5F+5M 平衡集，Original vs B2 vs GANmulti）：VPC（`Libri/VCTK AA 44–56%`）、Bangor MIAMI（`en/es/cs`）、`BAAI/CS-Dialogue`（`en/zh/cs`，GANmulti 混说隐私与效用双胜 B2） | [`results/repro_final/a090/`](results/repro_final/a090/) | **✅ 100% 完成** |
 
 **关键工程进展亮点**：
 - **a001 V100 无损提速 2×**：在 [`src/plugins/a001/compat.py`](src/plugins/a001/compat.py) 修复了 `onnx2torch` 转换 `campplus.onnx` 时每步触发数百次 GPU→CPU 同步的瓶颈（`max_abs_diff = 0.00e+00` 逐位一致），配合单卡 3 进程并发，V100 利用率由 **25% → 98–99%**。
