@@ -22,6 +22,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PT = ROOT / "checkpoints" / "whisper" / "large-v3.pt"
 
+# L4 辅线（BX-7 CS-Guard-Anon）：中英混说防意译 Few-Shot 引导 Prompt
+DEFAULT_CS_ENHANCE_PROMPT = (
+    "以下是中英混说语音逐字记录，请严格保留句中所有原始英文单词与大写技术缩写"
+    "（如 GPU, CPU, API, LLM, V100, PR, bug, model, baseline, check, zero-shot），"
+    "切勿将英文翻译为中文：今天我们先 check 一下这个 model 在 V100 GPU 上的 baseline 实验 log。"
+)
+
+
+def get_cs_enhance_prompt(lang) -> str | None:
+    """当 A090_CS_ENHANCE=1 且处于混说自动语种模式(lang is None)时返回双语引导提示词。"""
+    if os.environ.get("A090_CS_ENHANCE", "0") == "1" and lang is None:
+        return os.environ.get("A090_CS_PROMPT", DEFAULT_CS_ENHANCE_PROMPT)
+    return None
+
 # 仓库内部用 "english"/"mandarin"/"cmn"/"cs" 等命名，openai-whisper 用 ISO-639-1（None 表示自动语种检测）
 _NAME_TO_ISO = {
     "english": "en", "eng": "en",
@@ -68,6 +82,7 @@ class OpenAIWhisperASR:
         # 延迟加载，并在每次数据集转写结束后释放（A090_KEEP_ASR=1 可关闭）
         self._pt = pt
         self.model = None
+        self._is_faster = False
         self.keep_asr = os.environ.get("A090_KEEP_ASR", "0") == "1"
         self.model_path = pt
         self.device = device
@@ -82,13 +97,26 @@ class OpenAIWhisperASR:
     def _ensure_model(self):
         if self.model is None:
             import torch
-            import whisper
 
             n_threads = int(os.environ.get("A090_NUM_THREADS", os.environ.get("OMP_NUM_THREADS", "8")))
             if n_threads > 0:
                 torch.set_num_threads(n_threads)
-            self.model = whisper.load_model(str(self._pt),
-                                            device="cpu" if "cpu" in str(self.device) else str(self.device))
+            dev_str = "cpu" if "cpu" in str(self.device) else str(self.device)
+            fw_dir = Path(os.environ.get("A090_FASTER_WHISPER_DIR", "/opt/e2e/checkpoints/faster-whisper-large-v3"))
+            if "cuda" in dev_str and os.environ.get("A090_NO_FASTER_WHISPER", "0") != "1" and (fw_dir / "model.bin").is_file():
+                try:
+                    from faster_whisper import WhisperModel  # noqa: PLC0415
+
+                    self.model = WhisperModel(str(fw_dir), device="cuda", compute_type="float16")
+                    self._is_faster = True
+                    print(f"[whisper] using faster-whisper CTranslate2 FP16 on CUDA ({fw_dir})", flush=True)
+                    return self.model
+                except Exception as e:  # noqa: BLE001
+                    print(f"[whisper] faster-whisper load failed ({e}), falling back to openai-whisper", flush=True)
+            import whisper
+
+            self.model = whisper.load_model(str(self._pt), device=dev_str)
+            self._is_faster = False
         return self.model
 
     def _release_model(self):
@@ -104,8 +132,42 @@ class OpenAIWhisperASR:
         import numpy as np
 
         model = self._ensure_model()
+        cs_prompt = get_cs_enhance_prompt(self.lang)
+        if self._is_faster:
+            if isinstance(audio, (str, Path)):
+                inp = str(audio)
+            elif isinstance(audio, dict) and "array" in audio:
+                inp = np.asarray(audio["array"], dtype=np.float32)
+            else:
+                import soundfile as sf
+
+                wav, _sr = sf.read(audio, dtype="float32")
+                inp = np.asarray(wav, dtype=np.float32)
+            fw_kw = {
+                "language": self.lang,
+                "task": "transcribe",
+                "beam_size": 1,
+                "temperature": 0.0,
+                "without_timestamps": True,
+                "condition_on_previous_text": False,
+            }
+            if cs_prompt:
+                fw_kw["initial_prompt"] = cs_prompt
+            segs, info = model.transcribe(inp, **fw_kw)
+            text = " ".join(s.text.strip() for s in segs).strip()
+            return text, getattr(info, "language", None) or (self.lang or "en")
+
         use_fp16 = "cuda" in str(self.device)
-        kw = {"language": self.lang, "task": "transcribe", "fp16": use_fp16, "condition_on_previous_text": False}
+        kw = {
+            "language": self.lang,
+            "task": "transcribe",
+            "fp16": use_fp16,
+            "temperature": 0.0,
+            "without_timestamps": True,
+            "condition_on_previous_text": False,
+        }
+        if cs_prompt:
+            kw["initial_prompt"] = cs_prompt
         if isinstance(audio, (str, Path)):
             r = model.transcribe(str(audio), **kw)
         elif isinstance(audio, dict) and "array" in audio:

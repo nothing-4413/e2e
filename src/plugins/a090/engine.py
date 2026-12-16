@@ -30,6 +30,12 @@ ROOT = Path(__file__).resolve().parents[3]
 # WER 还会把它算成一个词。只删**词边界**的引号，词内撇号（don't / it's）保留。
 _EDGE_QUOTES = re.compile(r"(?<![A-Za-z])['\"\u2018\u2019\u201c\u201d]+|['\"\u2018\u2019\u201c\u201d]+(?![A-Za-z])")
 
+DEFAULT_CS_ENHANCE_PROMPT = (
+    "以下是中英混说语音逐字记录，请严格保留句中所有原始英文单词与大写技术缩写"
+    "（如 GPU, CPU, API, LLM, V100, PR, bug, model, baseline, check, zero-shot），"
+    "切勿将英文翻译为中文：今天我们先 check 一下这个 model 在 V100 GPU 上的 baseline 实验 log。"
+)
+
 
 def clean_text(text: str) -> str:
     return re.sub(r"\s+", " ", _EDGE_QUOTES.sub("", text or "")).strip()
@@ -178,8 +184,12 @@ class A090Engine:
         anon = anon.detach().cpu().numpy().astype(np.float32).reshape(-1)
         return anon, _cos(vec, anon)
 
-    def transcribe(self, audio, language: str | None = None) -> str:
-        """openai-whisper large-v3（checkpoints/whisper 随权重交付，不联网）。"""
+    def transcribe(self, audio, language: str | None = None, cs_enhance: bool | None = None) -> str:
+        """openai-whisper large-v3（checkpoints/whisper 随权重交付，不联网）。
+
+        当 `cs_enhance=True`（或环境变量 `A090_CS_ENHANCE=1`）且 `language is None` 时，
+        启用 L4 CS-Guard-Anon 双语混说防意译引导解码（initial_prompt + temperature=0.0）。
+        """
         import whisper
 
         if self._whisper is None:
@@ -192,8 +202,17 @@ class A090Engine:
         from src.core.io import resample
 
         wav = resample(audio, 16000).wav if hasattr(audio, "wav") else np.asarray(audio, dtype=np.float32)
+        enhance = (os.environ.get("A090_CS_ENHANCE", "0") == "1") if cs_enhance is None else bool(cs_enhance)
+        kw: dict = {
+            "language": language,
+            "task": "transcribe",
+            "temperature": 0.0,
+            "condition_on_previous_text": False,
+        }
+        if enhance and language is None:
+            kw["initial_prompt"] = os.environ.get("A090_CS_PROMPT", DEFAULT_CS_ENHANCE_PROMPT)
         # 直接传 16 kHz float32 数组：绕开 whisper 的 ffmpeg 依赖
-        text = self._whisper.transcribe(wav.astype(np.float32), language=language)["text"]
+        text = self._whisper.transcribe(wav.astype(np.float32), **kw)["text"]
         return clean_text(str(text))
 
     def synthesize(self, text: str, embedding: np.ndarray) -> np.ndarray:

@@ -111,6 +111,51 @@ def bandpass(audio: Audio, low: int = 300, high: int = 3400) -> Audio:
     return Audio(wav=sosfiltfilt(sos, audio.wav).astype(np.float32), sr=audio.sr)
 
 
+def sg_denoise(
+    audio: Audio,
+    prop_decrease: float = 0.9,
+    threshold_std: float = 1.5,
+    n_fft: int = 1024,
+    hop_length: int = 256,
+    noise_percentile: float = 15.0,
+) -> Audio:
+    """谱门限降噪（Spectral Gating，纯 numpy/scipy 实现，模拟攻击者克隆前的语音降噪清洗）。
+
+    从帧总能量最低的 `noise_percentile%` 静音/停顿帧估计背景噪声均值与标准差，
+    通过 Sigmoid 软门限衰减低于 `mu + threshold_std * sigma` 的频谱分量。
+    """
+    from scipy.signal import istft, stft
+
+    wav = np.asarray(audio.wav, dtype=np.float32).reshape(-1)
+    orig_len = len(wav)
+    if orig_len < 16 or float(np.max(np.abs(wav))) < 1e-12:
+        return Audio(wav=wav.copy(), sr=audio.sr)
+
+    nperseg = min(int(n_fft), orig_len)
+    noverlap = max(0, nperseg - min(int(hop_length), max(1, nperseg // 4)))
+    _, _, Zxx = stft(wav, fs=audio.sr, window="hann", nperseg=nperseg, noverlap=noverlap)
+    mag = np.abs(Zxx)
+    n_frames = mag.shape[1]
+    k_sil = max(1, int(np.ceil(n_frames * (noise_percentile / 100.0))))
+    frame_energy = np.sum(mag ** 2, axis=0)
+    sil_idx = np.argsort(frame_energy)[:k_sil]
+
+    mu = np.mean(mag[:, sil_idx], axis=1, keepdims=True)
+    sigma = np.std(mag[:, sil_idx], axis=1, keepdims=True)
+    thresh = mu + float(threshold_std) * sigma
+    z = np.clip((mag - thresh) / (0.1 * mu + 1e-8), -60.0, 60.0)
+    gate = 1.0 / (1.0 + np.exp(-z))
+
+    p = float(np.clip(prop_decrease, 0.0, 1.0))
+    Zxx_hat = ((1.0 - p) + p * gate) * Zxx
+    _, y = istft(Zxx_hat, fs=audio.sr, window="hann", nperseg=nperseg, noverlap=noverlap)
+    if len(y) >= orig_len:
+        y = y[:orig_len]
+    else:
+        y = np.pad(y, (0, orig_len - len(y)))
+    return Audio(wav=np.clip(y, -1.0, 1.0).astype(np.float32), sr=audio.sr)
+
+
 # 名称 → (函数, 说明)；UI 与 eval_matrix 共用这一张表
 REGISTRY = {
     "none": (lambda a, **k: a, "无攻击"),
@@ -118,7 +163,11 @@ REGISTRY = {
     "mp3_64": (lambda a, **k: mp3(a, 64), "MP3 64 kbps"),
     "mp3_32": (lambda a, **k: mp3(a, 32), "MP3 32 kbps"),
     "aac_128": (lambda a, **k: aac(a, 128), "AAC 128 kbps"),
+    "opus_64": (lambda a, **k: opus(a, 64), "Opus 64 kbps（高清语音）"),
+    "opus_32": (lambda a, **k: opus(a, 32), "Opus 32 kbps（标准语音）"),
+    "opus_24": (lambda a, **k: opus(a, 24), "Opus 24 kbps（压缩语音）"),
     "opus_16": (lambda a, **k: opus(a, 16), "Opus 16 kbps（微信语音近似）"),
+    "opus_8": (lambda a, **k: opus(a, 8), "Opus 8 kbps（极限窄带语音）"),
     "resample_16k": (lambda a, **k: resample_to(a, 16000), "降采样到 16 kHz"),
     "resample_8k": (lambda a, **k: resample_to(a, 8000), "降采样到 8 kHz"),
     "gain_-6db": (lambda a, **k: gain(a, -6.0), "增益 -6 dB"),
@@ -127,6 +176,14 @@ REGISTRY = {
     "speed_1.05": (lambda a, **k: speed(a, 1.05), "变速 1.05×"),
     "lpf_6k4": (lambda a, **k: lowpass(a, 6400), "低通 6.4 kHz"),
     "bandpass_telephone": (lambda a, **k: bandpass(a, 300, 3400), "电话带宽带通"),
+    "sg_denoise": (
+        lambda a, **k: sg_denoise(
+            a,
+            prop_decrease=float(k.get("prop_decrease", 0.9)),
+            threshold_std=float(k.get("threshold_std", 1.5)),
+        ),
+        "谱门限降噪（Spectral Gating，模拟克隆前降噪）",
+    ),
 }
 
 

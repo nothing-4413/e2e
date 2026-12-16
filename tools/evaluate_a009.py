@@ -55,6 +55,8 @@ def main() -> int:
     ap.add_argument("--levels", default="0.1,0.2,0.3,0.4,0.5,0.7,1.0")
     ap.add_argument("--asv", default="ecapa", help="逗号分隔：ecapa,xvector,resnet,campplus,eres2net")
     ap.add_argument("--thresholds", default="", help="可选：重标定阈值 JSON（calibrate_asv_thresholds.py 输出）")
+    ap.add_argument("--load-ufp", default="", help="可选：显式加载外部 UFP (.npz)，用于跨说话人冷启动评测（跳过 fit）")
+    ap.add_argument("--align", default="", help="可选：覆盖 E2E_A009_ALIGN（upstream/paper/paper_band/paper_band_gate/paper_plus）")
     ap.add_argument("--save-train-protected", action="store_true", help="同时导出训练集受保护音频到 run/audio_train/")
     ap.add_argument("--skip-sweep", action="store_true", help="跳过噪声档位扫参（加速主实验）")
     ap.add_argument("--skip-whisper", action="store_true", help="跳过 Whisper 转写（纯测 UFP/ASV 时加速）")
@@ -65,6 +67,8 @@ def main() -> int:
     CONFIG.device = args.device
     CONFIG.enkidu_steps = args.steps
     CONFIG.enkidu_train_samples = args.train  # UFP 缓存名要按训练条数区分，否则会误用别的缓存
+    if args.align:
+        CONFIG.enkidu_align = args.align
 
     path = os.path.join(ROOT, "data", "manifests", f"{args.manifest}.jsonl")
     rows = read_manifest(path)
@@ -108,11 +112,17 @@ def main() -> int:
 
         emb = SpeakerEmbedder.get(device=ad.device, savedir=os.path.join(ROOT, "checkpoints", "ecapa"))
 
-        train_audios = [load_audio(os.path.join(ROOT, r["path"]), sr=16000) for r in train_rows]
-        if ad.load_ufp():
+        if args.load_ufp:
+            ufp_p = args.load_ufp if os.path.isabs(args.load_ufp) else os.path.join(ROOT, args.load_ufp)
+            if not ad.load_ufp(ufp_p):
+                raise FileNotFoundError(f"--load-ufp 指定的文件不存在: {ufp_p}")
+            fit_meta = {**ad.fit_meta, "cold_start": True, "align": CONFIG.enkidu_align}
+            print(f"[fit] 外部加载 UFP（冷启动模式）: {fit_meta}")
+        elif ad.load_ufp():
             fit_meta = ad.fit_meta
             print(f"[fit] 复用缓存 UFP: {fit_meta}")
         else:
+            train_audios = [load_audio(os.path.join(ROOT, r["path"]), sr=16000) for r in train_rows]
             fit_meta = ad.fit(train_audios, tag=f"n{args.train}s{args.steps}")
             print(f"[fit] {fit_meta}")
         ad.warmup()  # 首次 CUDA 调用 143 ms，不预热 RTC 会高估 300 倍
@@ -120,7 +130,7 @@ def main() -> int:
         # ---- 域内（训练集）声纹漂移：论文的"用户特定 UFP"设定 ----
         in_domain = []
         train_audio_dir = os.path.join(run.dir, "audio_train")
-        if args.save_train_protected:
+        if args.save_train_protected and train_rows:
             os.makedirs(train_audio_dir, exist_ok=True)
         for ti, r in enumerate(train_rows):
             xx = load_audio(os.path.join(ROOT, r["path"]), sr=16000)
@@ -129,8 +139,11 @@ def main() -> int:
                 save_audio(os.path.join(train_audio_dir, f"{ti:02d}_protected.wav"), xp)
             s = _cos(emb.embed(xx.wav, 16000), emb.embed(xp.wav, 16000))
             in_domain.append(s)
-        print(f"[in-domain] secs={mean(in_domain):.4f} "
-              f"reject={mean([1.0 if s < CONFIG.asv_threshold else 0.0 for s in in_domain]):.2f}")
+        if in_domain:
+            print(f"[in-domain] secs={mean(in_domain):.4f} "
+                  f"reject={mean([1.0 if s < thresholds['ecapa'] else 0.0 for s in in_domain]):.2f}")
+        else:
+            print("[in-domain] skipped (train=0 / cold-start mode)")
 
         # ---- 默认档位：逐条保护 + 落盘受保护音频（供 tts_clone / spr_dpr / mos_proxy 使用）+ 指标 ----
         audio_dir = os.path.join(run.dir, "audio")
@@ -233,9 +246,12 @@ def main() -> int:
             "fit": fit_meta,
             "metrics": {
                 "secs": round(mean([s["secs"] for s in samples]), 4),
-                "secs_in_domain": round(mean(in_domain), 4),
+                "secs_in_domain": round(mean(in_domain), 4) if in_domain else None,
                 "spr_proxy": round(mean([1.0 if s["reject"] else 0.0 for s in samples]), 3),
-                "spr_proxy_in_domain": round(mean([1.0 if s < thresholds["ecapa"] else 0.0 for s in in_domain]), 3),
+                "spr_proxy_in_domain": (
+                    round(mean([1.0 if s < thresholds["ecapa"] else 0.0 for s in in_domain]), 3)
+                    if in_domain else None
+                ),
                 # 每个 ASV 的拒绝率（**仍是代理**：没有 TTS 克隆，不是论文 Eq.4/5 的 SPR）
                 "spr_proxy_by_asv": {
                     n: round(mean([1.0 if s["reject_asv"][n] else 0.0 for s in samples]), 3)

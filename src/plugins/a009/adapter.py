@@ -122,11 +122,18 @@ class A009Adapter:
         align = getattr(self.cfg, "enkidu_align", "upstream")
         paper_meta: dict = {}
         if align == "paper":
-            # 论文 Alg.1：U(0,1) 初始化、时序增广、L=Lfea+λLper、‖δ‖∞≤ε、FreqSmoother
+            # 论文 Alg.1：N(0,1) 初始化、时序增广、L=Lfea+λLper、‖δ‖∞≤ε、FreqSmoother
             from src.plugins.a009.paper_align import train_paper
 
             real, imag, paper_meta = train_paper(
                 self.enkidu, tensors, eps=getattr(self.cfg, "enkidu_eps", None), quiet=False)
+        elif align in ("paper_band", "paper_band_gate", "paper_plus"):
+            # L4 Enkidu-Plus：共振峰频带重分配 + 语音能量包络门控 + 可微信道 EoT
+            from src.plugins.a009.paper_align import train_paper_plus
+
+            real, imag, paper_meta = train_paper_plus(
+                self.enkidu, tensors, align=align,
+                eps=getattr(self.cfg, "enkidu_eps", None), quiet=False)
         else:
             with contextlib.redirect_stdout(buf):
                 real, imag = self.enkidu(tensors)
@@ -153,7 +160,7 @@ class A009Adapter:
         tag = getattr(self.cfg, "enkidu_ufp_tag", "") or ""
         suffix = f"_{tag}" if tag else ""
         align = getattr(self.cfg, "enkidu_align", "upstream")
-        asfx = "_paper" if align == "paper" else ""
+        asfx = f"_{align}" if align and align != "upstream" else ""
         return (f"ufp_s{self.cfg.enkidu_steps}_L{self.cfg.enkidu_frame_length}"
                 f"_n{self.cfg.enkidu_train_samples}{suffix}{asfx}.npz")
 
@@ -173,9 +180,12 @@ class A009Adapter:
         np.savez_compressed(p, real=self.noise[0].cpu().numpy(), imag=self.noise[1].cpu().numpy())
         return p
 
-    def load_ufp(self) -> bool:
-        """有缓存就直接用（部署时不必每次重训）。先认交付位 checkpoints/a009，再认 .cache。"""
-        p = next((q for q in (self.ufp_shipped_path(), self.ufp_path()) if os.path.exists(q)), None)
+    def load_ufp(self, path: str | None = None) -> bool:
+        """有缓存就直接用（部署时不必每次重训）。支持显式 path（BX-3A 跨说话人冷启动）。"""
+        if path is not None:
+            p = path if os.path.exists(path) else None
+        else:
+            p = next((q for q in (self.ufp_shipped_path(), self.ufp_path()) if os.path.exists(q)), None)
         if p is None:
             return False
         import torch
@@ -268,11 +278,21 @@ class A009Adapter:
         # GPU 上是异步 kernel：不同步的话计时只量到"发射"，不是墙钟
         _sync()
         t0 = time.perf_counter()
-        if getattr(self.cfg, "enkidu_align", "upstream") == "paper":
+        align = getattr(self.cfg, "enkidu_align", "upstream")
+        if align == "paper":
             from src.plugins.a009.paper_align import add_noise_paper
 
             out = add_noise_paper(self.enkidu, wave.to(self.device), real, imag, lvl,
                                   random_offset=False)
+        elif align in ("paper_band", "paper_band_gate", "paper_plus"):
+            from src.plugins.a009.paper_align import PLUS_MODES, add_noise_paper_plus
+
+            use_band, use_gate, _use_eot = PLUS_MODES[align]
+            out = add_noise_paper_plus(
+                self.enkidu, wave.to(self.device), real, imag, lvl,
+                random_offset=False, mask_ratio=0.0,
+                use_band_mask=use_band, use_energy_gate=use_gate,
+            )
         elif self.cfg.enkidu_full_coverage:
             out = self._add_noise_full(wave.to(self.device), real, imag, lvl, smooth)
         else:
@@ -286,6 +306,7 @@ class A009Adapter:
 
         meta = {
             "slug": self.slug,
+            "align": align,
             "rtc": elapsed / max(a16.duration, 1e-9),
             "elapsed_s": elapsed,
             "duration_s": a16.duration,
