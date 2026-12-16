@@ -174,10 +174,40 @@ def plot_bonus_l2_figures(results: dict, out_dir: str) -> list[str]:
     return saved
 
 
+def _match_pairs_from_metrics(metrics_json: str, audio_dir: str, limit: int) -> list[tuple[str, str, str]]:
+    """从 run 的 metrics.json（如 a001 gpu2_libri_s0）精准配对原音与受保护音频。"""
+    d = json.loads(Path(metrics_json).read_text(encoding="utf-8"))
+    samples = d.get("samples", [])
+    pdir = Path(audio_dir if os.path.isabs(audio_dir) else os.path.join(ROOT, audio_dir))
+    pairs: list[tuple[str, str, str]] = []
+    for i, s in enumerate(samples):
+        c_rel = s.get("path", "")
+        c_path = c_rel if os.path.isabs(c_rel) else os.path.join(ROOT, c_rel)
+        if not os.path.exists(c_path):
+            continue
+        stem = Path(c_rel).stem
+        sid = s.get("id", i)
+        cands = [
+            pdir / f"{sid:03d}_protected.wav",
+            pdir / f"{sid:02d}_protected.wav",
+            pdir / f"{i:03d}_protected.wav",
+            pdir / f"{i:02d}_protected.wav",
+            pdir / f"{stem}_protected.wav",
+            pdir / f"{stem}.wav",
+        ]
+        p_path = next((str(q) for q in cands if q.exists()), None)
+        if p_path:
+            pairs.append((stem, c_path, p_path))
+            if limit > 0 and len(pairs) >= limit:
+                break
+    return pairs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", default="librispeech_spk4446_aligned100")
     ap.add_argument("--a001-dir", default="", help="a001 受保护音频目录")
+    ap.add_argument("--a001-metrics", default="", help="可选：a001 的 metrics.json（用于精准匹配非同一 manifest 的原音）")
     ap.add_argument("--a009-baseline-dir", default="", help="a009 原版(M0)受保护音频目录")
     ap.add_argument("--a009-variants-glob", default="", help="a009 Enkidu-Plus 变体目录通配符")
     ap.add_argument("--a090-orig-dir", default="", help="a090 原音 Kaldi 目录（含 wav.scp）")
@@ -196,7 +226,10 @@ def main() -> int:
 
     method_pairs: dict[str, list[tuple[str, str, str]]] = {}
     if args.a001_dir:
-        method_pairs["a001_vguard"] = _match_pairs_from_dir(rows, args.a001_dir)
+        if args.a001_metrics and os.path.exists(args.a001_metrics):
+            method_pairs["a001_vguard"] = _match_pairs_from_metrics(args.a001_metrics, args.a001_dir, args.limit)
+        else:
+            method_pairs["a001_vguard"] = _match_pairs_from_dir(rows, args.a001_dir)
     if args.a009_baseline_dir:
         method_pairs["a009_M0_paper"] = _match_pairs_from_dir(rows, args.a009_baseline_dir)
     if args.a009_variants_glob:

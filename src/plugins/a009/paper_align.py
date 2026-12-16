@@ -159,10 +159,15 @@ def formant_band_mask(
     f_lo_pass: float = 300.0,
     f_hi_pass: float = 3600.0,
     f_hi_stop: float = 3900.0,
+    normalize_energy: bool = False,
     device: torch.device | str | None = None,
     dtype: torch.dtype = torch.float32,
 ) -> torch.Tensor:
-    """构造 [1, F_bins, 1] 余弦滚降核心共振峰频带掩码（避免矩形截断吉布斯振铃）。"""
+    """构造 [1, F_bins, 1] 余弦滚降核心共振峰频带掩码（避免矩形截断吉布斯振铃）。
+
+    当 `normalize_energy=True` 时执行等能量频带重分配（除以 sqrt(mean(M^2)) ≈ 1.53x），
+    保持与全频带相同的总扰动功率预算，同时阻带 (<200 Hz 与 >3900 Hz) 严格为 0。
+    """
     freqs = torch.fft.rfftfreq(n_fft, d=1.0 / float(sr), device=device, dtype=dtype)
     mask = torch.zeros_like(freqs)
 
@@ -178,6 +183,10 @@ def formant_band_mask(
     if hi_sel.any() and f_hi_stop > f_hi_pass:
         t = (freqs[hi_sel] - f_hi_pass) / (f_hi_stop - f_hi_pass)
         mask[hi_sel] = 0.5 * (1.0 + torch.cos(math.pi * t))
+
+    if normalize_energy:
+        rms = torch.sqrt(mask.pow(2).mean() + 1e-8)
+        mask = mask / rms
 
     return mask.view(1, -1, 1)
 
@@ -364,7 +373,8 @@ def add_noise_paper_plus(
     if use_band_mask:
         sr = int(getattr(enkidu, "sample_rate", 16000))
         fmask = formant_band_mask(
-            n_fft=enkidu.n_fft, sr=sr, device=enkidu.device, dtype=r.dtype
+            n_fft=enkidu.n_fft, sr=sr, normalize_energy=True,
+            device=enkidu.device, dtype=r.dtype,
         )
         r = r * fmask
         i = i * fmask
@@ -411,7 +421,10 @@ def train_paper_plus(
         with torch.no_grad():
             d_r.clamp_(-eps, eps)
             d_i.clamp_(-eps, eps)
-    opt = torch.optim.Adam([d_r, d_i], lr=enkidu.alpha, weight_decay=enkidu.decay)
+    # 频带重分配 + 能量门控 + EoT 下有效支撑集缩小且梯度含随机信道方差，适当提高步长防止 40 步欠收敛
+    lr_scale = 3.0 if use_eot else (2.5 if use_energy_gate else 2.0)
+    wd = min(float(enkidu.decay), 0.05)
+    opt = torch.optim.Adam([d_r, d_i], lr=float(enkidu.alpha) * lr_scale, weight_decay=wd)
 
     audios_dev = [x.reshape(1, -1).to(enkidu.device) for x in audios]
     with torch.no_grad():
