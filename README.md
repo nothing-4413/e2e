@@ -5,8 +5,8 @@
 > **核心原则**：三个官方上游仓库（`third_party/{E2E-VGuard, Enkidu, speaker-anonymization}`）**零源码侵改**，所有兼容垫片、CUDA/CPU 提速补丁、OOM 防护与统一评测接口均位于 `src/` 与 `tools/` 外层。
 >
 > 📌 **快速导航**：
-> **[最终复现结果汇总 (`RESULTS.md`)](RESULTS.md)** ｜ [整体进度总览](#2-整体进度记录) ｜ [代码位置地图](#3-代码位置与仓库架构地图) ｜ [环境与前提](#4-运行前提与虚拟环境搭建) ｜ [一键下载权重与数据](#5-下载上游仓库权重与数据集) ｜ [三篇论文运行命令](#7-三篇论文使用方式与完整复现命令) ｜ [Web 演示](#74-web-交互演示与单条体验) ｜ [排坑指南](#9-常见问题排坑与实验边界)
-> 📄 延伸文档：[`RESULTS.md`](RESULTS.md)（三篇最终实测数据表） ｜ [`PROGRESS.md`](PROGRESS.md)（完整进度历程） ｜ [`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md)（队友 5 步快速验证） ｜ [`docs/HANDOFF.md`](docs/HANDOFF.md)（完整服务器交接）
+> **[最终复现结果汇总 (`RESULTS.md`)](RESULTS.md)** ｜ **[+15 分加分项闭环 (`docs/bonus/README.md`)](docs/bonus/README.md)** ｜ **[模型权重百度网盘（提取码 `xsnq`）](#52-下载并校验三篇论文模型权重)** ｜ [整体进度总览](#2-整体进度记录) ｜ [代码位置地图](#3-代码位置与仓库架构地图) ｜ [环境与前提](#4-运行前提与虚拟环境搭建) ｜ [一键下载权重与数据](#5-下载上游仓库权重与数据集) ｜ [三篇论文运行命令](#7-三篇论文使用方式与完整复现命令) ｜ [Web 演示](#74-web-交互演示与单条体验) ｜ [排坑指南](#9-常见问题排坑与实验边界)
+> 📄 延伸文档：[`RESULTS.md`](RESULTS.md)（三篇最终实测数据表） ｜ [`docs/bonus/README.md`](docs/bonus/README.md)（L1→L4 加分项全量实测） ｜ [`PROGRESS.md`](PROGRESS.md)（完整进度历程） ｜ [`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md)（队友 5 步快速验证） ｜ [`docs/HANDOFF.md`](docs/HANDOFF.md)（完整服务器交接）
 
 ---
 
@@ -41,14 +41,16 @@
 
 ## 2. 整体进度记录
 
-> 最近同步：**2026-12-16 13:35 (GMT+8)** ｜ 目标答辩：**2026-12-22**
-> 🎉 **三篇论文全部复现完成！** 完整实测数据表与分析见 **[`RESULTS.md`](RESULTS.md)**，68 份原始结构化结果文件已归档至 **[`results/repro_final/`](results/repro_final/)**（详见 [`PROGRESS.md`](PROGRESS.md)）。
+> 最近同步：**2026-12-17 18:15 (GMT+8)** ｜ 目标答辩：**2026-12-22**
+> 🎉 **三篇论文全量复现 + +15 分加分项（L1→L4，BX-0~BX-7）+ 百度网盘离线模型权重包已全部完成！**
+> 完整实测数据表见 **[`RESULTS.md`](RESULTS.md)**，加分项总报告见 **[`docs/bonus/README.md`](docs/bonus/README.md)**，原始结构化产物与试听音频已归档至 **[`results/repro_final/`](results/repro_final/)**、**[`results/bonus/`](results/bonus/)** 与 **[`results/demo_samples/a090/`](results/demo_samples/a090/)**（详见 [`PROGRESS.md`](PROGRESS.md)）。
 
-| 论文 | 前提与冒烟 | 最终复现成果摘要 | 原始结果目录 | 状态 |
+| 论文 / 模块 | 前提与单测 | 最终复现成果摘要 | 原始结果目录 | 状态 |
 | :--- | :---: | :--- | :--- | :---: |
 | **a001 · E2E-VGuard** | ✅ | LibriTTS **`n = 973`（243/243 = 100% 说话人全覆盖，SNR `17.41±0.14 dB`，WER `95.02%`，DNSMOS OVL `3.565→2.575`）** + Table 4 四变体消融(`n=50`) + ARCTIC(`60/60`) + THCHS-30(`100/100`) + 11 信道矩阵(`n=50`) + GSV v2 真实克隆(`n=20`) | [`results/repro_final/a001/`](results/repro_final/a001/) | **✅ 100% 完成** |
-| **a009 · Enkidu** | ✅ | 英文全量（ECAPA `100%` 拒绝，`RTC=0.000773` + 6×5 SPR/DPR + Table 4）+ 法语 CommonVoice + 中文 AISHELL-1 及 **RMS 等响度消融**（`nl=0.056` 使中文 CER 由 `105.7%` 降至 `23.82%`） | [`results/repro_final/a009/`](results/repro_final/a009/) | **✅ 100% 完成** |
-| **a090 · CS Anon** | ✅ | **三大基准 100% 完成**（5F+5M 平衡集，Original vs B2 vs GANmulti）：VPC（`Libri/VCTK AA 44–56%`）、Bangor MIAMI（`en/es/cs`）、`BAAI/CS-Dialogue`（`en/zh/cs`，GANmulti 混说隐私与效用双胜 B2） | [`results/repro_final/a090/`](results/repro_final/a090/) | **✅ 100% 完成** |
+| **a009 · Enkidu** | ✅ | 英文全量（ECAPA `100%` 拒绝，`RTC=0.000773` + 6 TTS × 5 ASV 30 格 SPR/DPR + Table 4）+ 法语 CommonVoice + 中文 AISHELL-1 及 **RMS 等响度消融**（`nl=0.056` 使中文 CER 由 `105.7%` 降至 `23.82%`） | [`results/repro_final/a009/`](results/repro_final/a009/) | **✅ 100% 完成** |
+| **a090 · CS Anon** | ✅ | **4 大全量基准共 29,735 条全部完成**（`libri_test` 3,519 + `vctk_test` 12,471 + `Bangor MIAMI` 7,524 + `BAAI/CS-Dialogue` 6,221，GANmulti OA-EER **50–54%** 且在 VCTK / MIAMI / CS-Dialogue 效用全面优于 B2）+ `GANmono` 单语崩塌消融 + 6 条试听样音 | [`results/repro_final/a090_full/`](results/repro_final/a090_full/)<br>[`results/demo_samples/a090/`](results/demo_samples/a090/) | **✅ 100% 完成** |
+| **+15 分加分项 (L1→L4)** | ✅ (49/49) | **BX-0~BX-7 全闭环**：4 组失效案例库 + 三篇×12 信道剪刀差矩阵 + 冷启动/跨 ASR 失配 + 频带/静音暴露 & Oracle 误差拆解 + 双路改进 **`Enkidu-Plus`**（静音泄露 `-21.57 dB`，`sg_denoise` 存活 `47.7%→99.9%`，`opus_8/8k` 100% 拒识）& **`CS-Guard-Anon`**（`CSP` 清零砍半 `8%→4%`，100% ASV 拒识） | [`results/bonus/`](results/bonus/)<br>[`docs/bonus/README.md`](docs/bonus/README.md) | **✅ 100% 完成** |
 
 **关键工程进展亮点**：
 - **a001 V100 无损提速 2×**：在 [`src/plugins/a001/compat.py`](src/plugins/a001/compat.py) 修复了 `onnx2torch` 转换 `campplus.onnx` 时每步触发数百次 GPU→CPU 同步的瓶颈（`max_abs_diff = 0.00e+00` 逐位一致），配合单卡 3 进程并发，V100 利用率由 **25% → 98–99%**。
@@ -202,6 +204,22 @@ $E2E_PYTHON tools/fetch_toucan.py
 ```
 
 ### 5.2 下载并校验三篇论文模型权重
+
+#### 方式 A（推荐，助教与队友一键离线复现）：百度网盘分包下载
+
+已将三篇论文全部预训练权重与自训 `Enkidu-Plus` 补丁按论文分目录去重归档（共 **12.33 GB，70 个文件**，附带 `RESTORE_GUIDE.txt` 路径对照表与 `SHA256SUMS.txt` 完整性校验清单）：
+
+- **百度网盘链接**：https://pan.baidu.com/s/1l4YpAV_wWt9jYa3A6X6WFQ?pwd=xsnq
+- **提取码**：`xsnq`
+
+| 网盘分包目录 | 大小 | 包含权重 | 下载后还原目标路径 |
+| :--- | :---: | :--- | :--- |
+| **`00_shared_common/`** *(必下)* | 4.52 GB | `ecapa`、`whisper`（`base / medium / large-v3`）、`dnsmos/sig_bak_ovr.onnx` | `checkpoints/` 合并至 `<repo>/checkpoints/`；`sig_bak_ovr.onnx` 放至运行脚本指定的 DNSMOS 路径 |
+| **`01_a001_E2E_VGuard/`** | 3.53 GB | `VITS`、`GSV`、`StyleTTS2`、`CosyVoice`、`wav2vec2-base-960h`、`wavlm` + GSV 预训练编码器（`chinese-hubert-base` / `chinese-roberta-wwm-ext-large`）+ StyleTTS2 `Utils/{ASR,JDC,PLBERT}` | `checkpoints/` → `<repo>/checkpoints/`；`gsv_pretrained/` → `third_party/E2E-VGuard/tts_models/gsv/GPT_SoVITS/pretrained_models/`；`styletts2_utils/` → `third_party/E2E-VGuard/tts_models/styletts2/Utils/` |
+| **`02_a009_Enkidu/`** | 3.75 GB | `a009/`（含自训 `Enkidu-Plus` 4 组消融与中文 `.npz`）、`asv/`（CAM++ / ERes2Net / ResNet / X-Vector）、`xtts/`、`coqui_models/coqui_models.tar`（6-TTS + 2-Vocoder） | `checkpoints/` → `<repo>/checkpoints/`；`coqui_models.tar` 解压至 `<repo>/coqui_models/` |
+| **`03_a090_CS_Voice_Anon/`** | 0.53 GB | `a090/`（`Aligner.pt` / `ToucanTTS.pt` / `Vocoder.pt` / `embedding_gan.pt`）、`a090_extras/`（`asv_orig.zip` + `IMS-Toucan.zip`） | `checkpoints/a090/` → `<repo>/checkpoints/a090/`；`asv_orig.zip` 解压至 `third_party/speaker-anonymization/models/` |
+
+#### 方式 B：通过脚本从 HuggingFace 镜像在线拉取
 
 ```bash
 # ---- a001 权重（VITS / GPT-SoVITS / StyleTTS2 / CosyVoice CAM++ / WavLM / wav2vec2 / ECAPA / Whisper / DNSMOS）----
