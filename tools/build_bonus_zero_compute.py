@@ -437,76 +437,129 @@ def build_a009_artifacts() -> dict:
 
 
 def build_a090_artifacts() -> dict:
-    a90 = REPRO / "a090"
-    parsed = {}
-    for p in sorted(a90.rglob("results.txt")):
-        rel = p.relative_to(a90).as_posix()
-        key = rel.split("/")[0]
-        parsed[key] = _parse_a090_results_txt(p)
+    a90_full = REPRO / "a090_full"
+    a90_fast = REPRO / "a090"
 
-    # Helper to average OA EER across female & male (original enroll vs anon trial)
-    def _mean_eer(key: str, dataset_prefix: str | None = None, trial_type: str = "anon", enroll_type: str = "original") -> float | None:
-        rows = parsed.get(key, {}).get("asv", [])
+    parsed_full = {}
+    if a90_full.exists():
+        for p in sorted(a90_full.rglob("results.txt")):
+            rel = p.relative_to(a90_full).as_posix()
+            key = rel.split("/")[0]
+            parsed_full[key] = _parse_a090_results_txt(p)
+
+    parsed_fast = {}
+    if a90_fast.exists():
+        for p in sorted(a90_fast.rglob("results.txt")):
+            rel = p.relative_to(a90_fast).as_posix()
+            key = rel.split("/")[0]
+            parsed_fast[key] = _parse_a090_results_txt(p)
+
+    def _mean_eer(
+        src: dict,
+        key: str,
+        dataset_prefix: str | None = None,
+        trial_type: str = "anon",
+        enroll_type: str = "original",
+        genders: tuple[str, ...] = ("f", "m"),
+    ) -> float | None:
+        rows = src.get(key, {}).get("asv", [])
         vals = [
             r["eer_pct"] for r in rows
-            if r["enrollment"] == enroll_type and r["trial"] == trial_type
+            if r["enrollment"] == enroll_type
+            and r["trial"] == trial_type
+            and (not genders or r["gender"] in genders)
             and (dataset_prefix is None or r["dataset"].startswith(dataset_prefix))
         ]
         return round(float(np.mean(vals)), 2) if vals else None
 
-    def _get_wer(key: str, dataset: str, which: str = "anon") -> float | None:
-        for r in parsed.get(key, {}).get("asr", []):
+    def _get_wer(src: dict, key: str, dataset: str, which: str = "anon") -> float | None:
+        for r in src.get(key, {}).get("asr", []):
             if r["dataset"] == dataset and r["asr"] == which:
-                return r["wer_pct"]
+                return round(float(r["wer_pct"]), 2)
+        return None
+
+    def _get_per(src: dict, key: str, dataset: str, which: str = "anon") -> float | None:
+        for r in src.get(key, {}).get("asr", []):
+            if r["dataset"] == dataset and r["asr"] == which:
+                return round(float(r["per_pct"]), 2)
         return None
 
     summary_rows = [
         {
-            "benchmark": "VPC (Libri+VCTK EN, 5F+5M)",
-            "orig_eer": _mean_eer("vpc_fast_b2", None, "original", "original"),
-            "b2_oa_eer": _mean_eer("vpc_fast_b2", None, "anon", "original"),
-            "ganmulti_oa_eer": _mean_eer("vpc_fast_ganmulti", None, "anon", "original"),
-            "orig_wer_libri": _get_wer("vpc_fast_b2", "libri", "original"),
-            "b2_wer_libri": _get_wer("vpc_fast_b2", "libri", "anon"),
-            "ganmulti_wer_libri": _get_wer("vpc_fast_ganmulti", "libri", "anon"),
-            "orig_wer_vctk": _get_wer("vpc_fast_b2", "vctk", "original"),
-            "b2_wer_vctk": _get_wer("vpc_fast_b2", "vctk", "anon"),
-            "ganmulti_wer_vctk": _get_wer("vpc_fast_ganmulti", "vctk", "anon"),
+            "benchmark": "LibriSpeech Full (3,519 utts, EN)",
+            "utterances": 3519,
+            "orig_eer": _mean_eer(parsed_full, "vpc_full_libri_b2", "libri", "original", "original"),
+            "b2_oa_eer": _mean_eer(parsed_full, "vpc_full_libri_b2", "libri", "anon", "original"),
+            "ganmulti_oa_eer": _mean_eer(parsed_full, "vpc_full_libri_ganmulti", "libri", "anon", "original"),
+            "ganmulti_aa_eer": _mean_eer(parsed_full, "vpc_full_libri_ganmulti", "libri", "anon", "anon"),
+            "orig_wer": _get_wer(parsed_full, "vpc_full_libri_b2", "libri", "original"),
+            "b2_wer": _get_wer(parsed_full, "vpc_full_libri_b2", "libri", "anon"),
+            "ganmulti_wer": _get_wer(parsed_full, "vpc_full_libri_ganmulti", "libri", "anon"),
+            "ganmulti_per": _get_per(parsed_full, "vpc_full_libri_ganmulti", "libri", "anon"),
         },
         {
-            "benchmark": "MIAMI (EN-ES CS, 5F+5M)",
-            "orig_eer": _mean_eer("miami_fast_b2", "miami-cs", "original", "original"),
-            "b2_oa_eer": _mean_eer("miami_fast_b2", "miami-cs", "anon", "original"),
-            "ganmulti_oa_eer": _mean_eer("miami_fast_ganmulti", "miami-cs", "anon", "original"),
-            "orig_wer_cs": _get_wer("miami_fast_b2", "miami-cs", "original"),
-            "b2_wer_cs": _get_wer("miami_fast_b2", "miami-cs", "anon"),
-            "ganmulti_wer_cs": _get_wer("miami_fast_ganmulti", "miami-cs", "anon"),
+            "benchmark": "VCTK Full (12,471 utts, EN)",
+            "utterances": 12471,
+            "orig_eer": _mean_eer(parsed_full, "vpc_full_vctk_b2", "vctk", "original", "original"),
+            "b2_oa_eer": _mean_eer(parsed_full, "vpc_full_vctk_b2", "vctk", "anon", "original"),
+            "ganmulti_oa_eer": _mean_eer(parsed_full, "vpc_full_vctk_ganmulti", "vctk", "anon", "original"),
+            "ganmulti_aa_eer": _mean_eer(parsed_full, "vpc_full_vctk_ganmulti", "vctk", "anon", "anon"),
+            "orig_wer": _get_wer(parsed_full, "vpc_full_vctk_b2", "vctk", "original"),
+            "b2_wer": _get_wer(parsed_full, "vpc_full_vctk_b2", "vctk", "anon"),
+            "ganmulti_wer": _get_wer(parsed_full, "vpc_full_vctk_ganmulti", "vctk", "anon"),
+            "ganmulti_per": _get_per(parsed_full, "vpc_full_vctk_ganmulti", "vctk", "anon"),
         },
         {
-            "benchmark": "CS-Dialogue (ZH-EN CS, 5F+5M)",
-            "orig_eer": _mean_eer("csdialogue_fast_b2", "csdialogue-cs", "original", "original"),
-            "b2_oa_eer": _mean_eer("csdialogue_fast_b2", "csdialogue-cs", "anon", "original"),
-            "ganmulti_oa_eer": _mean_eer("csdialogue_fast_ganmulti", "csdialogue-cs", "anon", "original"),
-            "orig_wer_cs": _get_wer("csdialogue_fast_b2_cs", "csdialogue-cs", "original"),
-            "b2_wer_cs": _get_wer("csdialogue_fast_b2_cs", "csdialogue-cs", "anon"),
-            "ganmulti_wer_cs": _get_wer("csdialogue_fast_ganmulti_cs", "csdialogue-cs", "anon"),
+            "benchmark": "MIAMI Full CS (7,524 utts, EN-ES)",
+            "utterances": 7524,
+            "orig_eer": _mean_eer(parsed_full, "miami_full_b2", "miami-cs", "original", "original"),
+            "b2_oa_eer": _mean_eer(parsed_full, "miami_full_b2", "miami-cs", "anon", "original"),
+            "ganmulti_oa_eer": _mean_eer(parsed_full, "miami_full_ganmulti", "miami-cs", "anon", "original"),
+            "ganmulti_aa_eer": _mean_eer(parsed_full, "miami_full_ganmulti", "miami-cs", "anon", "anon"),
+            "orig_wer": _get_wer(parsed_full, "miami_full_b2", "miami-cs", "original"),
+            "b2_wer": _get_wer(parsed_full, "miami_full_b2", "miami-cs", "anon"),
+            "ganmulti_wer": _get_wer(parsed_full, "miami_full_ganmulti", "miami-cs", "anon"),
+            "ganmulti_per": _get_per(parsed_full, "miami_full_ganmulti", "miami-cs", "anon"),
+            "ganmono_en_wer": _get_wer(parsed_full, "miami_full_ganmono_en_cs", "miami-cs", "anon"),
+            "ganmono_es_wer": _get_wer(parsed_full, "miami_full_ganmono_es_cs", "miami-cs", "anon"),
+        },
+        {
+            "benchmark": "CS-Dialogue Full CS (6,221 utts, ZH-EN)",
+            "utterances": 6221,
+            "orig_eer": _mean_eer(parsed_full, "csdialogue_full_b2_cs", "csdialogue-cs", "original", "original"),
+            "b2_oa_eer": _mean_eer(parsed_full, "csdialogue_full_b2_cs", "csdialogue-cs", "anon", "original"),
+            "ganmulti_oa_eer": _mean_eer(parsed_full, "csdialogue_full_ganmulti_cs", "csdialogue-cs", "anon", "original"),
+            "ganmulti_aa_eer": _mean_eer(parsed_full, "csdialogue_full_ganmulti_cs", "csdialogue-cs", "anon", "anon"),
+            "orig_wer": _get_wer(parsed_full, "csdialogue_full_b2_cs", "csdialogue-cs", "original"),
+            "b2_wer": _get_wer(parsed_full, "csdialogue_full_b2_cs", "csdialogue-cs", "anon"),
+            "ganmulti_wer": _get_wer(parsed_full, "csdialogue_full_ganmulti_cs", "csdialogue-cs", "anon"),
+            "ganmulti_per": _get_per(parsed_full, "csdialogue_full_ganmulti_cs", "csdialogue-cs", "anon"),
+            "ganmono_en_wer": _get_wer(parsed_full, "csdialogue_full_ganmono_en_cs", "csdialogue-cs", "anon"),
+            "ganmono_zh_note": "Crashes in monolingual ZH G2P (ValueError: Not a valid syllable: nv on embedded EN abbreviations)",
         },
     ]
 
     baseline_a090 = {
         "slug": "a090",
         "paper": "Code-Switching Voice Anonymization (Interspeech 2025)",
-        "version": "repro_fast_5f5m_balanced_with_full_autodl_running",
+        "version": "repro_final_full_29735_utts",
+        "total_utterances": 29735,
         "summary": summary_rows,
-        "raw_tables": parsed,
+        "raw_tables_full": parsed_full,
+        "raw_tables_fast_5f5m": parsed_fast,
     }
     _save(BASE_DIR / "a090.json", baseline_a090)
 
-    # Plot Privacy-Utility Pareto (OA EER ↑ vs WER/MER ↓)
+    # Plot Full-Scale 29,735-Utt Privacy-Utility Comparison + GANmono Ablation
     plt = _setup_plt()
-    fig, axes = plt.subplots(1, 2, figsize=(12.8, 4.7), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(13.6, 4.9), constrained_layout=True)
 
-    bnames = ["VPC\n(Libri/VCTK EN)", "MIAMI\n(EN-ES CS)", "CS-Dialogue\n(ZH-EN CS)"]
+    bnames = [
+        "LibriSpeech\n(3,519 EN)",
+        "VCTK\n(12,471 EN)",
+        "MIAMI-CS\n(7,524 EN-ES)",
+        "CS-Dialogue\n(6,221 ZH-EN)",
+    ]
     x = np.arange(len(bnames))
     w = 0.25
     e_orig = [r["orig_eer"] or 0 for r in summary_rows]
@@ -514,35 +567,54 @@ def build_a090_artifacts() -> dict:
     e_gan = [r["ganmulti_oa_eer"] or 0 for r in summary_rows]
     axes[0].bar(x - w, e_orig, width=w, color="#94a3b8", label="Original (Unprotected)")
     axes[0].bar(x, e_b2, width=w, color="#f59e0b", label="B2 (McAdams Signal)")
-    axes[0].bar(x + w, e_gan, width=w, color="#10b981", label="GANmulti (Ours Repro)")
+    axes[0].bar(x + w, e_gan, width=w, color="#10b981", label="GANmulti (Full Repro)")
     axes[0].axhline(50.0, ls="--", c="#ef4444", lw=1.1, label="Ideal Random Guess (50%)")
     for xi, v1, v2, v3 in zip(x, e_orig, e_b2, e_gan):
-        axes[0].text(xi - w, v1 + 1.0, f"{v1:.1f}", ha="center", fontsize=8)
-        axes[0].text(xi, v2 + 1.0, f"{v2:.1f}", ha="center", fontsize=8)
-        axes[0].text(xi + w, v3 + 1.0, f"{v3:.1f}", ha="center", fontsize=8)
+        axes[0].text(xi - w, v1 + 1.0, f"{v1:.1f}", ha="center", fontsize=7.8)
+        axes[0].text(xi, v2 + 1.0, f"{v2:.1f}", ha="center", fontsize=7.8)
+        axes[0].text(xi + w, v3 + 1.0, f"{v3:.1f}", ha="center", fontsize=7.8)
     axes[0].set_xticks(x, bnames)
-    axes[0].set_ylim(0, 62)
-    axes[0].set_ylabel("ASV EER (% ↑ = stronger privacy)")
-    axes[0].set_title("a090 Privacy Protection (Original vs B2 vs GANmulti)")
+    axes[0].set_ylim(0, 64)
+    axes[0].set_ylabel("ASV OA-EER (% ↑ = stronger privacy)")
+    axes[0].set_title("a090 Full-Scale Privacy (29,735 utts): GANmulti Hits ~50% EER")
     axes[0].grid(axis="y", ls=":", alpha=0.5)
-    axes[0].legend(fontsize=8)
+    axes[0].legend(fontsize=8, loc="upper left")
 
-    w_orig = [summary_rows[0]["orig_wer_libri"], summary_rows[1]["orig_wer_cs"], summary_rows[2]["orig_wer_cs"]]
-    w_b2 = [summary_rows[0]["b2_wer_libri"], summary_rows[1]["b2_wer_cs"], summary_rows[2]["b2_wer_cs"]]
-    w_gan = [summary_rows[0]["ganmulti_wer_libri"], summary_rows[1]["ganmulti_wer_cs"], summary_rows[2]["ganmulti_wer_cs"]]
+    w_orig = [r["orig_wer"] or 0 for r in summary_rows]
+    w_b2 = [r["b2_wer"] or 0 for r in summary_rows]
+    w_gan = [r["ganmulti_wer"] or 0 for r in summary_rows]
     axes[1].bar(x - w, w_orig, width=w, color="#94a3b8", label="Original")
     axes[1].bar(x, w_b2, width=w, color="#f59e0b", label="B2 (McAdams)")
     axes[1].bar(x + w, w_gan, width=w, color="#2563eb", label="GANmulti")
     for xi, v1, v2, v3 in zip(x, w_orig, w_b2, w_gan):
-        axes[1].text(xi - w, v1 + 0.8, f"{v1:.1f}", ha="center", fontsize=8)
-        axes[1].text(xi, v2 + 0.8, f"{v2:.1f}", ha="center", fontsize=8)
-        axes[1].text(xi + w, v3 + 0.8, f"{v3:.1f}", ha="center", fontsize=8)
+        axes[1].text(xi - w, v1 + 1.0, f"{v1:.1f}", ha="center", fontsize=7.8)
+        axes[1].text(xi, v2 + 1.0, f"{v2:.1f}", ha="center", fontsize=7.8)
+        axes[1].text(xi + w, v3 + 1.0, f"{v3:.1f}", ha="center", fontsize=7.8)
+    # Annotate GANmono collapse on CS benchmarks
+    axes[1].annotate(
+        f"GANmono collapse:\nEN={summary_rows[2]['ganmono_en_wer']:.1f}%, ES={summary_rows[2]['ganmono_es_wer']:.1f}%",
+        xy=(2 + w, w_gan[2]),
+        xytext=(1.42, 48.0),
+        fontsize=7.6,
+        color="#b91c1c",
+        bbox=dict(boxstyle="round,pad=0.25", fc="#fef2f2", ec="#ef4444", lw=0.8),
+        arrowprops=dict(arrowstyle="->", color="#ef4444", lw=0.9),
+    )
+    axes[1].annotate(
+        f"GANmono-EN: {summary_rows[3]['ganmono_en_wer']:.1f}% MER\nGANmono-ZH: G2P crash",
+        xy=(3 + w, w_gan[3]),
+        xytext=(2.32, 34.5),
+        fontsize=7.6,
+        color="#b91c1c",
+        bbox=dict(boxstyle="round,pad=0.25", fc="#fef2f2", ec="#ef4444", lw=0.8),
+        arrowprops=dict(arrowstyle="->", color="#ef4444", lw=0.9),
+    )
     axes[1].set_xticks(x, bnames)
-    axes[1].set_ylim(0, 52)
+    axes[1].set_ylim(0, 60)
     axes[1].set_ylabel("ASR WER / MER (% ↓ = better utility)")
-    axes[1].set_title("a090 Utility Preservation (GANmulti Beats B2 on CS!)")
+    axes[1].set_title("a090 Full-Scale Utility: GANmulti Beats B2 on VCTK & Both CS Sets")
     axes[1].grid(axis="y", ls=":", alpha=0.5)
-    axes[1].legend(fontsize=8)
+    axes[1].legend(fontsize=8, loc="upper left")
 
     fig.savefig(BONUS_DIR / "fig_a090_privacy_utility_pareto.png", dpi=160)
     plt.close(fig)

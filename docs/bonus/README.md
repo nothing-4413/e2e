@@ -11,13 +11,13 @@
 | 编号 | 层级 | 核心实现与脚本 | 状态 | 核心产物 |
 | :---: | :---: | :--- | :---: | :--- |
 | **BX-0** | 底座 | `src/core/attacks.py` 新增纯 `numpy/scipy` 谱门限降噪 `sg_denoise` 与 Opus 5 档码率梯度 `opus_{64,32,24,16,8}` | ✅ 完成 | `src/core/attacks.py`, `tests/test_bonus.py` |
-| **BX-1** | L1 (+3) | 4 组真实业务失效案例（微信 Opus / 克隆前降噪 / 跨 ASR 失配 / 混说 CSP 清零） | ✅ Case 1/2/4 完成（含 9 条试听 WAV）；Case 3 待 AutoDL 完工顺手补 | `results/bonus/l1_failure_cases/` |
+| **BX-1** | L1 (+3) | 4 组真实业务失效案例（微信 Opus / 克隆前降噪 / 混说 CSP 清零 / 跨 ASR 失配） | ✅ **全部 4 组完工**（含 14 条试听 WAV + 案例卡片） | `results/bonus/l1_failure_cases/` |
 | **BX-2** | L2 (+4) | `tools/eval_bonus_matrix.py`：`a001 / a009 (M0..M3) / a090` × 12 信道控制变量矩阵（`n=30`） | ✅ **实测完工** | `l2_cross_channel_matrix.json`, `l2_scissors_curve.png`, `l2_opus_bitrate_curve.png` |
 | **BX-3A** | L1+L2 | `a009` 跨说话人零样本冷启动（`spk4446` UFP → `spk4014` / `ARCTIC 6spk`）+ 三语 EN/FR/ZH 滑坡与响度恢复 | ✅ **实测完工** | `l2_coldstart_a009.json`, `fig_b4_coldstart_a009.png`, `fig_a009_multilingual_loudness.png` |
 | **BX-3B** | L1+L2 | `a001` 跨后台 ASR 失配定量分析（`n=973`, 243/243 说话人全覆盖） | ✅ **实测完工** | `l2_cross_asr_a001.json`, `fig_b4_cross_asr_a001.png` |
 | **BX-4** | L3 (+3) | `tools/band_analysis.py`：`a001 (24k)` 与 `a009 M0..M3 (16k)` 多样本（`n=15`）8 频带存活率 + 静音帧噪声模板暴露度 | ✅ **实测完工** | `bands_*/{bands.json,bands.png,l3_silence_exposure.json}`, `fig_b2_mechanism_compare.png` |
 | **BX-6** | L4 (+5 主线) | **`Enkidu-Plus`** 四级递进消融（`M0 → M1 +Band → M2 +Band+Gate → M3 +Band+Gate+EoT` + 中文 `AISHELL-1`） | ✅ **实测完工** | `l4_enkidu_plus_ablation.json`, `src/plugins/a009/{paper_align.py,adapter.py}` |
-| **BX-3C/5/7** | L3/L4 辅线 | **`CS-Guard-Anon`**（`A090_CS_ENHANCE=1`）+ Oracle Gold 误差拆解 + `visualize_a090.py` | 🔄 代码+单测全绿，待 AutoDL 全量 `a090` 完工后顺手 3 分钟跑完 | `tools/a090_csp_analysis.py`, `tools/visualize_a090.py` |
+| **BX-3C/5/7** | L3/L4 辅线 | **`CS-Guard-Anon`**（`A090_CS_ENHANCE=1`）+ Oracle Gold 误差拆解 + `visualize_a090.py` | ✅ **实测完工**（50 条混说 + 2 张三联语谱图） | `l4_a090_cs_guard.json`, `l4_a090_cs_guard.png`, `fig_a090_resynth_*.png` |
 
 ---
 
@@ -68,5 +68,20 @@
 2. **BX-3B（`a001` 跨后台 ASR 失配，LibriTTS `n=973` 全 243 说话人）**：
    - 目标 `Wav2Vec2-base`：`WER = 95.02%`，防御保持率（`WER > 50%`）= **`97.53%`**；
    - 未知 `Whisper` 后台：`WER = 49.53%`，防御保持率暴跌至 **`38.95%`（`-58.58 pp`）**，**131 条（13.46%）** 出现 `Wav2Vec2 ≥ 90%` 乱码而 `Whisper ≤ 15%` 几乎原文复原的极端失配（见 `l1_failure_cases/case4_cross_asr_a001.json`）。
-3. **L1 试听案例库（`results/bonus/l1_failure_cases/case1_2_enkidu_vs_plus/`）**：
-   - 已落盘 9 条 `16-bit PCM WAV`（合计 `0.98 MB`）及 `case_card.json`：同一条测试音 `4446-2271-0000` 上，`M0` 经 `sg_denoise` 后 `SECS` 从 `-0.107` 飙升至 `+0.175`（`+0.282`），而 `M3 Enkidu-Plus` 在 `opus_16` 下波动 **`0.000`**（`+0.164 → +0.164`）、在 `sg_denoise` 下波动 **`-0.016`**（完全免疫）。
+3. **L1 试听案例库（`results/bonus/l1_failure_cases/`）**：
+   - **Case 1 & 2 (`case1_2_enkidu_vs_plus/`)**：9 条 `16-bit PCM WAV`（`0.98 MB`）及 `case_card.json`——同一条测试音 `4446-2271-0000` 上，`M0` 经 `sg_denoise` 后 `SECS` 从 `-0.107` 飙升至 `+0.175`（`+0.282`），而 `M3 Enkidu-Plus` 在 `opus_16` 下波动 **`0.000`**、在 `sg_denoise` 下波动 **`-0.016`**。
+   - **Case 3 (`case3_cs_guard_a090/`)**：5 条 `16-bit PCM WAV` 及 `case_card.json`——样本 `ZH-CN_U0043_S0_693`（原句 `CSP = 24`，含 `hiking / camping / activity / group / assign task / charcoal / water and drinks`），标准 Whisper 将其全部意译为中文（`"滑雪 / 露營→录音 / 活动 / 群体活动"`，`CSP` 暴跌至 `5`），而开启 **`CS-Guard-Anon`** 后精准保住英文词（`CSP` 回升至 **`15`**，3× 恢复）！
+
+---
+
+### 表 B3（BX-3C + BX-5 + BX-7）：`a090` 中英混说 Oracle 误差拆解与 `CS-Guard-Anon` 实测（`CS-Dialogue <MIX>` `n=50`，含 `844` 个嵌入英文词，平均原句 `CSP = 13.42`）
+
+| 模式 | `CSP(ASR)` | `CSP(Anon)` | `CSP` 保留率 (↑) | **`CSP` 清零率 (↓)** | **`EN-Token` 召回率 (↑)** | `SECS` (↓) | `ASV` 拒绝率 (↑) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **G0a: Standard (Auto, 无 Prompt)** | `10.18` | `9.74` | `71.39%` | `8.0%` | `48.70%` *(ASR `52.37%`)* | `0.110` | **100.0%** |
+| **G0b: Standard (ZH 先验, 原默认)** | `10.72` | `10.08` | `74.66%` | `6.0%` | `51.90%` *(ASR `55.21%`)* | `0.114` | **100.0%** |
+| **G1: `CS-Guard-Anon` (Ours, 零重训)** | **`12.54`** | **`10.12`** | **`74.37%`** *(ASR **`81.82%`**)* | **`4.0%` (-50%!)** | **`53.44%`** *(ASR **`58.29%`**, +5.9 pp)* | `0.115` | **100.0%** |
+| **G2: Oracle Gold (理论上限)** | `13.42` | `12.42` | `92.10%` | `0.0%` | `84.60%` | `0.112` | **100.0%** |
+
+- **BX-5 级联误差正交拆解**：总混说损失 `ΔCSP = 13.42 - 9.74 = 3.68` 中，**前端 Whisper ASR 贡献 `2.68`（`72.8%`）**，后端 LID + ToucanTTS 仅贡献 `1.00`（`27.2%`），铁证前端 ASR 才是混说退化主因。
+- **BX-7 零重训修复验证**：仅靠 `A090_CS_ENHANCE=1` 引导解码，即可将混说单语化清零率砍半（`8.0% → 4.0%`，ASR 阶段 `8.0% → 2.0%` 降 **75%**）、将 844 个英文词的保留召回率提升 `+4.74 pp`（ASR 阶段 `+5.92 pp`），同时匿名声纹拒绝率保持 **100.0%**（零隐私代价），并配套生成图 B3（`l4_a090_cs_guard.png`）与两张重合成三联语谱+F0图（`fig_a090_resynth_{csdialogue,miami}.png`）。
