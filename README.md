@@ -5,8 +5,8 @@
 > **核心原则**：三个官方上游仓库（`third_party/{E2E-VGuard, Enkidu, speaker-anonymization}`）**零源码侵改**，所有兼容垫片、CUDA/CPU 提速补丁、OOM 防护与统一评测接口均位于 `src/` 与 `tools/` 外层。
 >
 > 📌 **快速导航**：
-> **[最终复现结果汇总 (`RESULTS.md`)](RESULTS.md)** ｜ **[+15 分加分项闭环 (`docs/bonus/README.md`)](docs/bonus/README.md)** ｜ **[模型权重百度网盘（提取码 `xsnq`）](#52-下载并校验三篇论文模型权重)** ｜ [整体进度总览](#2-整体进度记录) ｜ [代码位置地图](#3-代码位置与仓库架构地图) ｜ [环境与前提](#4-运行前提与虚拟环境搭建) ｜ [一键下载权重与数据](#5-下载上游仓库权重与数据集) ｜ [三篇论文运行命令](#7-三篇论文使用方式与完整复现命令) ｜ [Web 演示](#74-web-交互演示与单条体验) ｜ [排坑指南](#9-常见问题排坑与实验边界)
-> 📄 延伸文档：[`RESULTS.md`](RESULTS.md)（三篇最终实测数据表） ｜ [`docs/bonus/README.md`](docs/bonus/README.md)（L1→L4 加分项全量实测） ｜ [`PROGRESS.md`](PROGRESS.md)（完整进度历程） ｜ [`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md)（队友 5 步快速验证） ｜ [`docs/HANDOFF.md`](docs/HANDOFF.md)（完整服务器交接）
+> **[全流程复现与加分项深度讲解手册 (`docs/FULL_REPRODUCTION_AND_BONUS_GUIDE.md`)](docs/FULL_REPRODUCTION_AND_BONUS_GUIDE.md)** ｜ **[最终复现结果汇总 (`RESULTS.md`)](RESULTS.md)** ｜ **[+15 分加分项闭环 (`docs/bonus/README.md`)](docs/bonus/README.md)** ｜ **[模型权重百度网盘（提取码 `xsnq`）](#52-下载并校验三篇论文模型权重)** ｜ [整体进度总览](#2-整体进度记录) ｜ [代码位置地图](#3-代码位置与仓库架构地图) ｜ [环境与前提](#4-运行前提与虚拟环境搭建) ｜ [一键下载权重与数据](#5-下载上游仓库权重与数据集) ｜ [三篇论文运行命令](#7-三篇论文使用方式与完整复现命令) ｜ [Web 演示](#74-web-交互演示与单条体验) ｜ [排坑指南](#9-常见问题排坑与实验边界)
+> 📄 延伸文档：[`docs/FULL_REPRODUCTION_AND_BONUS_GUIDE.md`](docs/FULL_REPRODUCTION_AND_BONUS_GUIDE.md)（一站式方法/结果/加分项与答辩 Q&A） ｜ [`RESULTS.md`](RESULTS.md)（三篇最终实测数据表） ｜ [`docs/bonus/README.md`](docs/bonus/README.md)（L1→L4 加分项全量实测） ｜ [`PROGRESS.md`](PROGRESS.md)（完整进度历程） ｜ [`docs/TEAMMATE_VERIFY.md`](docs/TEAMMATE_VERIFY.md)（队友 5 步快速验证） ｜ [`docs/HANDOFF.md`](docs/HANDOFF.md)（完整服务器交接）
 
 ---
 
