@@ -37,11 +37,13 @@
    - `a090` / `ganmulti` → `a090`（GANmulti 混说匿名化，16 kHz）
    - `cs-guard-anon` / `a090_cs_guard` → `a090` 并默认开启 `cs_enhance=true`（CS-Guard-Anon L4 辅线）
 2. **`parameters` JSON 字符串**（可选，默认 `{}`）：
-   - `a001`：`{"timbre_mode": "untargeted", "epochs": 50, "chunk": -1, "run_asr": false}`
+   - `a001`：`{"timbre_mode": "untargeted", "epochs": 30, "chunk": -1, "run_asr": false}`（官方前端默认交互 30 步防超时，允许 `10–500` 步，论文完整口径为 `500` 步）
    - `a009` / `a009_plus`：`{"noise_level": 0.4, "attack": "opus_16"}`（传入非 `none` 的 `attack` 时自动附加信道压测后音频产物与 ECAPA 存活判定）
    - `a090`：`{"cs_enhance": true, "run_asr": false}`
-3. **返回体与跨域 URL**：
-   - 响应严格包含 `message` 与 `artifacts: [{kind, label, filename, url, mime_type}]`，其中 `url` 自动依据请求 `Host` 与 `X-Forwarded-Proto` 生成可直接播放/下载的绝对链接。
+3. **返回体、跨域 URL 与错误格式（严格对齐 `algorithm_research_frontend`）**：
+   - 成功（HTTP 200）：返回 `{"message": "...", "artifacts": [{"kind", "label", "filename", "url", "mime_type"}]}`，其中 `url` 为相对路径 `/files/...`，由官方前端 `safeUrl(url, endpoint)` 自动按接口地址解析协议与域名（避免反向代理 HTTPS/HTTP 混合内容问题）；
+   - 失败（HTTP 4xx/5xx）：统一返回 `{"error": "用户可理解的错误说明", "detail": "..."}`，与官方前端 `detail.error` 读取逻辑 100% 匹配；
+   - `method_id` 兼容官方提交指南推荐的带组号小写下划线格式（如 `group_12_e2e_vguard`、`group_12_enkidu_plus`、`group_12_cs_voice_anon`）。
 
 ### 调用示例
 

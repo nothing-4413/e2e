@@ -1,4 +1,4 @@
-"""FastAPI 后端接口测试（重点校验官方前端兼容协议 /api/process 与核心静态/查询路由）。"""
+"""FastAPI 后端接口测试（严格对齐 lym-lab/algorithm_research_frontend 契约）。"""
 from __future__ import annotations
 
 import io
@@ -9,7 +9,6 @@ import sys
 import numpy as np
 import pytest
 import soundfile as sf
-from fastapi import HTTPException
 from starlette.datastructures import FormData, Headers, URL, UploadFile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -115,19 +114,17 @@ def test_official_process_protocol_enkidu_plus_with_attack(patched_backend):
     upload = UploadFile(file=io.BytesIO(wav_bytes), filename="demo.wav")
     req = _FakeRequest(
         [
-            ("method_id", "enkidu-plus"),
+            ("method_id", "group_12_enkidu_plus"),
             ("parameters", json.dumps({"noise_level": 0.4, "attack": "sg_denoise"})),
-            ("file", upload),
+            ("audio", upload),
         ],
-        base_url="http://127.0.0.1:8000/",
-        headers={"x-forwarded-proto": "https", "x-forwarded-host": "demo.example.com"},
     )
     resp = _run_coro(web_main.official_process(req))
     assert resp.status_code == 200
     j = json.loads(resp.body.decode("utf-8"))
 
     assert j["status"] == "ok"
-    assert j["method_id"] == "enkidu-plus"
+    assert j["method_id"] == "group_12_enkidu_plus"
     assert j["slug"] == "a009_plus"
     assert "ECAPA" in j["message"]
     assert j["metrics"]["asv_rejected"] is True
@@ -138,60 +135,71 @@ def test_official_process_protocol_enkidu_plus_with_attack(patched_backend):
     for art in j["artifacts"]:
         assert art["label"]
         assert art["filename"]
-        assert art["url"].startswith("https://demo.example.com/files/")
-        # 验证落盘文件真实存在且非空
+        # 相对地址 /files/...，由官方前端 safeUrl(url, endpoint) 按接口地址解析
+        assert art["url"].startswith("/files/")
         disk_file = patched_backend / art["filename"]
         assert disk_file.exists() and disk_file.stat().st_size > 0
 
 
-def test_official_process_aliases_and_error_handling(patched_backend):
+def test_official_process_group_ids_and_error_json(patched_backend):
     wav_bytes = _make_wav_bytes()
 
-    # 1) 兼容 audio 字段名 + cs-guard-anon 别名映射
-    slug, defaults = web_main._resolve_method_id("cs-guard-anon")
+    # 1) 验证官方推荐的 group_XX_ 前缀 ID 映射（纯小写字母+数字+下划线）
+    assert web_main._resolve_method_id("group_12_e2e_vguard")[0] == "a001"
+    assert web_main._resolve_method_id("group_12_enkidu")[0] == "a009"
+    assert web_main._resolve_method_id("group_12_enkidu_plus")[0] == "a009_plus"
+    assert web_main._resolve_method_id("group_12_cs_voice_anon")[0] == "a090"
+    slug, defaults = web_main._resolve_method_id("group_12_cs_guard_anon")
     assert slug == "a090" and defaults["cs_enhance"] is True
 
-    req_ok = _FakeRequest(
-        [
-            ("method_id", "a009"),
-            ("parameters", "{}"),
-            ("audio", UploadFile(file=io.BytesIO(wav_bytes), filename="sample.wav")),
-        ]
+    # 2) 非法 JSON parameters -> HTTP 400 且返回 {"error": "..."}（官方前端读取 detail.error）
+    resp_bad = _run_coro(
+        web_main.official_process(
+            _FakeRequest(
+                [
+                    ("method_id", "a009"),
+                    ("parameters", "{not-json"),
+                    ("audio", UploadFile(file=io.BytesIO(wav_bytes), filename="sample.wav")),
+                ]
+            )
+        )
     )
-    resp = _run_coro(web_main.official_process(req_ok))
-    assert resp.status_code == 200
-    assert json.loads(resp.body.decode("utf-8"))["slug"] == "a009"
+    assert resp_bad.status_code == 400
+    assert isinstance(json.loads(resp_bad.body)["error"], str)
 
-    # 2) 非法 JSON parameters -> 400
-    with pytest.raises(HTTPException) as ei:
-        _run_coro(
+    # 3) 缺少文件 -> HTTP 400 + {"error": "..."}
+    resp_no_file = _run_coro(
+        web_main.official_process(_FakeRequest([("method_id", "a009"), ("parameters", "{}")]))
+    )
+    assert resp_no_file.status_code == 400
+    assert "音频" in json.loads(resp_no_file.body)["error"]
+
+    # 4) 未知 method_id -> HTTP 400 + {"error": "..."}
+    resp_bad_m = _run_coro(
+        web_main.official_process(
+            _FakeRequest(
+                [
+                    ("method_id", "nonexistent_algo"),
+                    ("audio", UploadFile(file=io.BytesIO(wav_bytes), filename="sample.wav")),
+                ]
+            )
+        )
+    )
+    assert resp_bad_m.status_code == 400
+    assert "nonexistent_algo" in json.loads(resp_bad_m.body)["error"]
+
+    # 5) a001 步数越界 (<10 或 >500) -> HTTP 400 + {"error": "..."}
+    for bad_ep in (5, 800):
+        resp_ep = _run_coro(
             web_main.official_process(
                 _FakeRequest(
                     [
-                        ("method_id", "a009"),
-                        ("parameters", "{not-json"),
-                        ("file", UploadFile(file=io.BytesIO(wav_bytes), filename="sample.wav")),
+                        ("method_id", "group_12_e2e_vguard"),
+                        ("parameters", json.dumps({"epochs": bad_ep})),
+                        ("audio", UploadFile(file=io.BytesIO(wav_bytes), filename="sample.wav")),
                     ]
                 )
             )
         )
-    assert ei.value.status_code == 400
-
-    # 3) 缺少文件 -> 400
-    with pytest.raises(HTTPException) as ei:
-        _run_coro(web_main.official_process(_FakeRequest([("method_id", "a009"), ("parameters", "{}")])))
-    assert ei.value.status_code == 400
-
-    # 4) 未知 method_id -> 400
-    with pytest.raises(HTTPException) as ei:
-        _run_coro(
-            web_main.official_process(
-                _FakeRequest(
-                    [
-                        ("method_id", "nonexistent_algo"),
-                        ("file", UploadFile(file=io.BytesIO(wav_bytes), filename="sample.wav")),
-                    ]
-                )
-            )
-        )
-    assert ei.value.status_code == 400
+        assert resp_ep.status_code == 400
+        assert "10–500" in json.loads(resp_ep.body)["error"]

@@ -607,9 +607,21 @@ def _resolve_method_id(method_id: str) -> tuple[str, dict]:
     if key in _METHOD_ID_ALIASES:
         slug, defaults = _METHOD_ID_ALIASES[key]
         return slug, dict(defaults)
+    # 兼容官方提交指南推荐的带组号 ID（如 group_12_e2e_vguard / group_12_enkidu_plus / group_12_cs_guard_anon）
+    norm = key.replace("-", "_")
+    if "a009_plus" in norm or "enkidu_plus" in norm:
+        return "a009_plus", {}
+    if "cs_guard" in norm:
+        return "a090", {"cs_enhance": True}
+    if "a001" in norm or "vguard" in norm:
+        return "a001", {}
+    if "a009" in norm or "enkidu" in norm:
+        return "a009", {}
+    if "a090" in norm or "ganmulti" in norm or "cs_anon" in norm or "voice_anon" in norm:
+        return "a090", {}
     raise HTTPException(
         400,
-        f"不支持的 method_id: {method_id}（可选: a001/e2e-vguard, a009/enkidu, a009_plus/enkidu-plus, a090/ganmulti, cs-guard-anon）",
+        f"不支持的 method_id: {method_id}（可选: a001/e2e_vguard, a009/enkidu, a009_plus/enkidu_plus, a090/ganmulti, cs_guard_anon，支持 group_XX_ 前缀）",
     )
 
 
@@ -652,21 +664,23 @@ def _as_float(val, default: float = -1.0) -> float:
 async def official_process(request: Request):
     """课程官方前端平台 (lym-lab/algorithm_research_frontend) 统一兼容接口。
 
-    入参（multipart/form-data）：
-      - method_id (或 method / slug): 算法标识（如 a001 / a009 / a009_plus / a090 / cs-guard-anon）
-      - parameters: JSON 字符串，包含各方法可选超参（epochs / timbre_mode / noise_level / cs_enhance / run_asr / attack）
-      - file (或 audio / input / 任意首个上传文件字段): 待处理音频文件
-
-    出参（JSON）：
-      {
-        "status": "ok",
-        "method_id": "...",
-        "slug": "...",
-        "message": "人类可读摘要",
-        "metrics": {...},
-        "artifacts": [{"kind": "audio|json", "label": "...", "filename": "...", "url": "...", "mime_type": "..."}]
-      }
+    严格对齐 docs/算法接入规范.md 与 src/services/algorithms.js：
+    - 入参（multipart/form-data）：素材文件字段 + method_id + parameters(JSON 字符串)
+    - 成功响应（HTTP 200）：{"message": "...", "artifacts": [{"kind", "label", "filename", "url"}]}
+      其中 url 使用相对路径 /files/...，由官方前端 safeUrl(url, endpoint) 按接口地址自动解析协议与域名。
+    - 失败响应（4xx/5xx）：{"error": "用户可理解的错误说明", "detail": "..."}
     """
+    try:
+        return await _official_process_impl(request)
+    except HTTPException as e:
+        msg = str(e.detail)
+        return JSONResponse({"error": msg, "detail": msg}, status_code=e.status_code)
+    except Exception as e:  # noqa: BLE001
+        msg = f"算法处理失败: {type(e).__name__}: {e}"
+        return JSONResponse({"error": msg, "detail": msg}, status_code=500)
+
+
+async def _official_process_impl(request: Request):
     form = await request.form()
     raw_method = str(form.get("method_id") or form.get("method") or form.get("slug") or "a009_plus")
     slug, defaults = _resolve_method_id(raw_method)
@@ -685,7 +699,7 @@ async def official_process(request: Request):
     # 兼容直接平铺在 form-data 中的同名参数
     reserved = {"method_id", "method", "slug", "parameters"}
     upload: UploadFile | None = None
-    preferred_file_keys = ("file", "audio", "input", "input_audio", "audio_file")
+    preferred_file_keys = ("audio", "file", "input", "input_audio", "audio_file")
     for k in preferred_file_keys:
         v = form.get(k)
         if isinstance(v, (UploadFile, StarletteUploadFile)):
@@ -700,11 +714,18 @@ async def official_process(request: Request):
             params[k] = v
 
     if upload is None:
-        raise HTTPException(400, "缺少上传音频文件（请通过 file / audio 字段提交音频）")
+        raise HTTPException(400, "缺少上传音频文件（请通过 audio / file 字段提交音频）")
 
     uid, native, _ = _save_upload(upload)
     timbre_mode = str(params.get("timbre_mode", "untargeted"))
-    epochs = _as_int(params.get("epochs"), 0)
+    raw_epochs = params.get("epochs")
+    if slug == "a001":
+        # 官方前端同步等待单次 HTTP 响应：默认 30 步兼顾效果与响应时长，显式传参允许 10–500 步
+        epochs = 30 if (raw_epochs is None or raw_epochs == "") else _as_int(raw_epochs, 30)
+        if epochs < 10 or epochs > 500:
+            raise HTTPException(400, f"a001 迭代步数 epochs 须在 10–500 之间（收到 {epochs}）")
+    else:
+        epochs = _as_int(raw_epochs, 0)
     chunk = _as_float(params.get("chunk"), -1.0)
     noise_level = _as_float(params.get("noise_level"), -1.0)
     cs_enhance = _as_bool(params.get("cs_enhance"), defaults.get("cs_enhance", False))
@@ -738,28 +759,25 @@ async def official_process(request: Request):
             attack_info = {
                 "kind": attack_kind,
                 "filename": atk_fname,
-                "relative_url": f"/files/{atk_fname}",
+                "url": f"/files/{atk_fname}",
                 "secs_after": round(sim_after, 4) if sim_after is not None else None,
                 "asv_rejected": (sim_after < ECAPA_CALIBRATED_THRESHOLD) if sim_after is not None else None,
             }
         return res, attack_info
 
     res, attack_info = await run_in_threadpool(_work)
-    base_url = _public_base_url(request)
-
-    def _abs(rel_url: str) -> str:
-        return f"{base_url}{rel_url}" if rel_url.startswith("/") else f"{base_url}/{rel_url}"
 
     prot_fname = os.path.basename(res["protected_url"])
     orig_fname = os.path.basename(res["original_url"])
     report_fname = f"{uid}_report.json"
 
+    # 使用相对路径 /files/...，官方前端 safeUrl(url, endpoint) 会按接口 URL 的协议与域名自动解析
     artifacts = [
         {
             "kind": "audio",
             "label": "隐私保护音频 (Protected)",
             "filename": prot_fname,
-            "url": _abs(res["protected_url"]),
+            "url": res["protected_url"],
             "mime_type": "audio/wav",
         },
     ]
@@ -768,7 +786,7 @@ async def official_process(request: Request):
             "kind": "audio",
             "label": f"经 {attack_info['kind']} 信道测试后音频",
             "filename": attack_info["filename"],
-            "url": _abs(attack_info["relative_url"]),
+            "url": attack_info["url"],
             "mime_type": "audio/wav",
         })
     artifacts.extend([
@@ -776,14 +794,14 @@ async def official_process(request: Request):
             "kind": "audio",
             "label": "原始输入音频 (Original)",
             "filename": orig_fname,
-            "url": _abs(res["original_url"]),
+            "url": res["original_url"],
             "mime_type": "audio/wav",
         },
         {
             "kind": "json",
             "label": "评测指标报告 (Metrics JSON)",
             "filename": report_fname,
-            "url": _abs(f"/files/{report_fname}"),
+            "url": f"/files/{report_fname}",
             "mime_type": "application/json",
         },
     ])
@@ -818,10 +836,7 @@ async def official_process(request: Request):
     if res.get("transcript") is not None:
         payload["transcript"] = res["transcript"]
     if attack_info is not None:
-        payload["attack"] = {
-            k: (_abs(v) if k == "relative_url" else v)
-            for k, v in attack_info.items()
-        }
+        payload["attack"] = attack_info
 
     with open(os.path.join(WORK, report_fname), "w", encoding="utf-8") as out:
         json.dump(payload, out, ensure_ascii=False, indent=2)
