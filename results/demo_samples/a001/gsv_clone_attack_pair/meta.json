@@ -1,0 +1,8 @@
+{
+  "source_utterance": "LibriTTS test-clean 1089_134686_000002_000001 (5.97s)",
+  "tts_attacker": "GPT-SoVITS v2 (zero-shot)",
+  "clone_from_original_ecapa_sim": 0.4466,
+  "clone_from_protected_ecapa_sim": 0.1424,
+  "sim_relative_drop_pct": -68.1,
+  "note": "E2E-VGuard 500-step UT protection collapses zero-shot voice cloning timbre similarity while preserving intelligibility."
+}

@@ -1,0 +1,45 @@
+{
+  "input": "third_party/E2E-VGuard/data/examples/libritts_5339_1.wav",
+  "duration_s": 5.8,
+  "sr": 24000,
+  "epochs": 500,
+  "device": "cuda",
+  "fingerprint": "8ab53028e240018b",
+  "ours": {
+    "snr_db": 19.192,
+    "pesq": NaN,
+    "stoi": 0.9029,
+    "elapsed_s": 459.54
+  },
+  "meta": {
+    "slug": "a001",
+    "device": "cuda",
+    "seed": 238643858,
+    "epochs": 500,
+    "epsilon": 0.03137254901960784,
+    "alpha": 500.0,
+    "beta": 0.005,
+    "timbre_mode": "untargeted",
+    "asr_name": "wav2vec2-base",
+    "target_text": "er parameters than all competing models Neural Modules NeMo toolkit makes it easy to use this model ",
+    "loss_items": {
+      "loss_emb": "1.162981",
+      "loss_asr": "113.195892",
+      "loss_psy": "40123.454573",
+      "loss_l2": "3.162810"
+    },
+    "snr_db": 19.192300936654956,
+    "duration_s": 5.8,
+    "elapsed_s": 459.5364897251129,
+    "rtf": 79.23042926295051
+  },
+  "author_sample": {
+    "snr_db": 19.221,
+    "pesq": NaN,
+    "stoi": 0.9023,
+    "sr": 24000
+  },
+  "asr_before": "by degrees both hepburn and coulston were introduced to distinct manufacturers and wholesale dealers",
+  "asr_after": "iparice ther atan an comthing mor intrpules  me to tsim in any atuse this odeal",
+  "target_text": "er parameters than all competing models Neural Modules NeMo toolkit makes it easy to use this model "
+}

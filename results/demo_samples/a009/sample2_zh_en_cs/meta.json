@@ -1,0 +1,7 @@
+{
+  "source": "results/demo_samples/a090/csdialogue_cs_ZH-CN_U0017_S0_109_orig.wav",
+  "ufp": "checkpoints/a009/ufp_s40_L120_n70_a21709b3_paper_plus.npz",
+  "noise_level": 0.4,
+  "snr_db": -0.303,
+  "stoi": 0.6691
+}
